@@ -1,15 +1,21 @@
-# NOC Web SCADA Telemetry Dashboard (`web_page/`)
+# NOC Web SCADA Dashboard & Hardware Reference (`web_page/`)
 
-Browser-based SCADA dashboard and data logger for the **Net Oil Computer (NOC)** controller. Connects directly to **RS-485 Port 2 (Modbus RTU Slave)** via your **Waveshare Industrial USB-to-RS485** adapter using the browser's **Web Serial API**—no backend server required—plus an offline **Demo Mode** for bench demonstrations.
+Browser-based full working SCADA dashboard, live **3.5" ILI9488 TFT screen mirror**, **hardware bench overview images**, and **searchable ESP32-S3 / Simulator pinout reference** for the **Net Oil Computer (NOC)** project.
 
-## Features
-- **Live Web Serial Modbus RTU Master**: Polls registers `0..49` (`FC04`) at `19200 8N1`, Slave ID `10` (configurable).
-- **Live Telemetry & Trend Chart**: Net Oil Flow, Water Cut % (with HI-WC alert indicator), Gross Flow, Water Flow, Density, Temperature, VCF, and 60-sample multi-series trend chart.
-- **Analog Outputs & Relays**: Real-time `4–20 mA` bars (`AO1..AO4`), Relay `R1..R4` status, FRAM totalizers, RTC timestamp, and hardware health diagnostics.
-- **CSV Export**: Logs every polled sample in-browser for one-click `.csv` export.
+## Views & Capabilities
+1. **Live SCADA & TFT Mirror**:
+   - **Web Serial Modbus RTU Master**: Connects directly in Chrome/Edge to the **Waveshare Industrial USB-to-RS485** bridge wired to Port 2 Slave (`19200 8N1`, Slave ID `10`, registers `0..49`).
+   - **Interactive 3.5" TFT Screen Mirror (480×320)**: Renders all 4 firmware screens (`DASHBOARD`, `I/O & SIM`, `SETTINGS`, `LOGS`) with clickable screen tabs and virtual `MENU`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER` keypad buttons.
+   - **Demo Mode (3-Knob Simulator Sliders)**: Runs live out-of-the-box without hardware attached, computing temperature-compensated Water Cut %, Net Oil Flow, VCF, totalizers, and `4–20 mA` loop outputs.
+   - **Trend Chart, Shadow Register Table & CSV Export**: Plots the last 60 samples and logs telemetry for one-click `.csv` export.
+2. **Hardware Images & Pin Connections**:
+   - Displays both hardware prototype diagrams (`assets/hardware_architecture.jpg` and `assets/bench_simulator_setup.jpg`).
+   - Provides searchable module-to-GPIO connection tables for both the main **ESP32-S3 (`include/pins.h`)** and the **3-Knob Simulator (`simulatro/include/pins.h`)**, plus I2C bus and power rail wiring.
 
 ## How to Run
-1. Open [index.html](index.html) in **Google Chrome** or **Microsoft Edge** (or serve locally with `python -m http.server 8080` from this folder).
-2. Plug in the **Waveshare USB-to-RS485** bridge wired to **Port 2 (Slave)** of the NOC.
-3. Click **Connect USB-RS485**, select the COM port, and live Modbus telemetry will stream into the dashboard.
-4. Without hardware attached, **Demo Mode** runs automatically with interactive Flow, Density, and Temperature sliders.
+1. Open [index.html](index.html) directly in **Google Chrome** or **Microsoft Edge**, or serve locally:
+   ```powershell
+   cd D:\projects\noc\web_page
+   python -m http.server 8080
+   ```
+2. Open `http://localhost:8080` in Chrome/Edge, then click **Connect USB-RS485** (or explore immediately in **Demo Mode**).
