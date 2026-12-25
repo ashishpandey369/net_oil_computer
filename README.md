@@ -2,6 +2,12 @@
 
 Industrial **Net Oil Computer (NOC)** controller firmware targeting the **ESP32-S3 DevKitC-1 (N16R8: 16 MB Flash, 8 MB OPI PSRAM)** for the Zero-PCB Bench Prototype specification.
 
+## Hardware Bench Prototype Overview
+
+![NOC Zero-PCB Bench Prototype Architecture](docs/hardware_architecture.jpg)
+
+> **Note:** In the physical Zero-PCB assembly, include the **TCA9548A 8-Ch I2C Multiplexer (`0x70`)** between the ESP32-S3 (`GPIO 8 / 18`) and the four **MCP4725 (`0x60`)** DAC modules so all four 4–20 mA channels can be addressed independently.
+
 ## Hardware Architecture Implemented
 
 1. **Main Controller**: ESP32-S3 DevKitC-1 (N16R8) dual-core FreeRTOS firmware:
