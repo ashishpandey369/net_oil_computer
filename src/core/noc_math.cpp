@@ -14,9 +14,7 @@ float clampf(float v, float lo, float hi) {
 void NocMath::computeProcess(const NocConfig& cfg, ProcessData& proc) {
     const float dT = proc.temperatureC - cfg.refTempC;
 
-    // 1. Temperature-compensated pure component densities at flowing temperature T:
-    //    rho(T) = rho_ref * (1 - alpha * (T - T_ref))
-    //    Fallback linearly if alpha is small; clamp to safe physical bounds.
+    // 1. Temperature-compensated Dry Oil Density and Water Density at flowing T
     float rhoOilT = cfg.oilDensityRefKgM3 * (1.0f - cfg.oilThermalExpPerC * dT);
     float rhoWaterT = cfg.waterDensityRefKgM3 * (1.0f - cfg.waterThermalExpPerC * dT);
 
@@ -31,45 +29,79 @@ void NocMath::computeProcess(const NocConfig& cfg, ProcessData& proc) {
     const float vcf = expf(-alpha * dT * (1.0f + 0.8f * alpha * dT));
     proc.vcf = clampf(vcf, 0.70f, 1.25f);
 
-    // 3. Range diagnostics on temperature & density
-    if (proc.temperatureC < -40.0f || proc.temperatureC > 200.0f || isnan(proc.temperatureC)) {
-        proc.faultMask |= FaultBit::TEMP_RANGE;
-    } else {
-        proc.faultMask &= ~FaultBit::TEMP_RANGE;
-    }
+    // 3. Temperature & Density Diagnostics + Entrained/Free Gas Detection (#25)
+    bool tempBad = (!isfinite(proc.temperatureC) || proc.temperatureC < -40.0f || proc.temperatureC > 200.0f);
+    if (tempBad) proc.faultMask |= FaultBit::TEMP_RANGE;
+    else         proc.faultMask &= ~FaultBit::TEMP_RANGE;
 
     const float denom = rhoWaterT - rhoOilT;
-    if (denom <= 5.0f || proc.densityKgM3 < (rhoOilT - 100.0f) ||
-        proc.densityKgM3 > (rhoWaterT + 100.0f) || isnan(proc.densityKgM3)) {
-        proc.faultMask |= FaultBit::DENSITY_RANGE;
-    } else {
-        proc.faultMask &= ~FaultBit::DENSITY_RANGE;
+    bool densBad = (denom <= 5.0f || !isfinite(proc.densityKgM3) ||
+                    proc.densityKgM3 < 200.0f || proc.densityKgM3 > (rhoWaterT + 150.0f));
+    if (densBad) proc.faultMask |= FaultBit::DENSITY_RANGE;
+    else         proc.faultMask &= ~FaultBit::DENSITY_RANGE;
+
+    // Entrained / Free Gas causes measured Coriolis mixture density to drop below Dry Oil Density
+    const float gasTol = (cfg.gasDensityTolKgM3 > 1.0f) ? cfg.gasDensityTolKgM3 : 15.0f;
+    const bool rawFlowActive = isfinite(proc.rawMeterFlow) && (proc.rawMeterFlow > 0.05f);
+    const bool entrainedGas = isfinite(proc.densityKgM3) && rawFlowActive &&
+                              (proc.densityKgM3 < (rhoOilT - gasTol));
+    if (entrainedGas) proc.faultMask |= FaultBit::ENTRAINED_GAS;
+    else              proc.faultMask &= ~FaultBit::ENTRAINED_GAS;
+
+    // 4. Convert Coriolis Mass Flow -> Volumetric Gross Crude Flow Rate (#4)
+    float raw = (!isfinite(proc.rawMeterFlow) || proc.rawMeterFlow < 0.0f) ? 0.0f : proc.rawMeterFlow;
+    float grossM3h = 0.0f;
+    float massKgH = 0.0f;
+    const float effDens = (isfinite(proc.densityKgM3) && proc.densityKgM3 > 100.0f) ? proc.densityKgM3 : rhoOilT;
+
+    switch (cfg.flowInputType) {
+        case FlowInputType::MASS_KGH:
+            massKgH = raw;
+            grossM3h = massKgH / effDens;
+            break;
+        case FlowInputType::MASS_TH:
+            massKgH = raw * 1000.0f;
+            grossM3h = massKgH / effDens;
+            break;
+        case FlowInputType::VOL_M3H:
+        default:
+            grossM3h = raw;
+            massKgH = grossM3h * effDens;
+            break;
     }
 
-    // 4. Water Cut (%) by volume
+    if (grossM3h < cfg.lowFlowCutoffM3h) {
+        grossM3h = 0.0f;
+        massKgH = 0.0f;
+    }
+
+    // 5. Water Cut (%) by volume & Net Oil / Water split
     float wcPct = 0.0f;
-    if (denom > 5.0f && !isnan(proc.densityKgM3)) {
+    if (denom > 5.0f && isfinite(proc.densityKgM3)) {
         const float wcFrac = clampf((proc.densityKgM3 - rhoOilT) / denom, 0.0f, 1.0f);
         wcPct = wcFrac * 100.0f;
     }
     proc.waterCutPct = wcPct;
 
-    // 5. Low-flow cutoff & Net Oil / Water split
-    float gross = (isnan(proc.grossFlowM3h) || proc.grossFlowM3h < 0.0f) ? 0.0f : proc.grossFlowM3h;
-    if (gross < cfg.lowFlowCutoffM3h) {
-        gross = 0.0f;
-    }
-
     const float wcFrac = wcPct / 100.0f;
-    float netOil = gross * (1.0f - wcFrac);
+    float netOil = grossM3h * (1.0f - wcFrac);
     if (cfg.applyVcfShrinkage) {
         netOil *= proc.vcf;
     }
-    const float waterFlow = gross * wcFrac;
+    const float waterFlow = grossM3h * wcFrac;
 
-    proc.grossFlowM3h = gross;
+    proc.massFlowKgH = massKgH;
+    proc.grossFlowM3h = grossM3h;
     proc.netOilFlowM3h = netOil;
     proc.waterFlowM3h = waterFlow;
+
+    // 6. Unreliable Computation summary flag (#25)
+    const bool unreliable = (proc.faultMask & (FaultBit::FLOWMETER_COMM |
+                                               FaultBit::DENSITY_RANGE |
+                                               FaultBit::TEMP_RANGE |
+                                               FaultBit::ENTRAINED_GAS)) != 0;
+    if (unreliable) proc.faultMask |= FaultBit::UNRELIABLE_CALC;
+    else            proc.faultMask &= ~FaultBit::UNRELIABLE_CALC;
 }
 
 void NocMath::integrateTotalizers(double deltaSec,

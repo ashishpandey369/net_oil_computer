@@ -23,7 +23,7 @@ public:
     void setTotalizer(const TotalizerData& in);
 
     // Called by CommTask (Core 0) when new flowmeter readings arrive
-    void updateMeterInputs(float grossFlowM3h,
+    void updateMeterInputs(float rawFlow,
                            float densityKgM3,
                            float temperatureC,
                            bool commOk,
@@ -32,7 +32,7 @@ public:
                            uint32_t errCount);
 
     // Called by UI / CLI to adjust simulator inputs safely
-    void updateSimInputs(float grossFlowM3h, float densityKgM3, float tempC);
+    void updateSimInputs(float rawFlow, float densityKgM3, float tempC);
 
     // Event ring buffer
     void pushEvent(uint8_t eventCode, uint16_t faultMask, float waterCutPct, uint32_t unixTime);
@@ -42,9 +42,14 @@ public:
     void requestResetShiftTotals();
     void requestResetAllTotals();
     void requestSpareRelayToggle();
+    void requestConfigBackup();
+    void requestConfigRestore();
+
     bool consumeResetShiftTotals();
     bool consumeResetAllTotals();
     bool consumeSpareRelayToggle();
+    bool consumeConfigBackup();
+    bool consumeConfigRestore();
 
 private:
     mutable SemaphoreHandle_t mutex_ = nullptr;
@@ -56,9 +61,11 @@ private:
     size_t eventHead_ = 0;
     size_t eventCount_ = 0;
 
-    bool flagResetShift_ = false;
-    bool flagResetAll_   = false;
-    bool flagToggleSpare_ = false;
+    bool flagResetShift_   = false;
+    bool flagResetAll_     = false;
+    bool flagToggleSpare_  = false;
+    bool flagCfgBackup_    = false;
+    bool flagCfgRestore_   = false;
 };
 
 extern SystemState g_state;

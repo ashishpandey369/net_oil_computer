@@ -27,11 +27,11 @@ Industrial **Net Oil Computer (NOC)** controller firmware targeting the **ESP32-
 3. **RS-485 Port 1 (Master)**: Waveshare Isolated TTL-to-RS485 on UART1 polling Coriolis flowmeter (Gross Flow, Density, Temperature) with configurable IEEE-754 byte order (`ABCD`, `CDAB`, `BADC`, `DCBA`), plus built-in 3-parameter Bench Simulator mode.
 4. **RS-485 Port 2 (Slave)**: Second isolated Waveshare TTL-to-RS485 on UART2 exposing a read-only shadow register bank (FC03 / FC04) for SCADA, DCS, or PC USB-to-RS485 telemetry.
 5. **4 Isolated 4–20 mA Analog Outputs**: TCA9548A 8-Ch I2C Multiplexer (`0x70`) routing commands to 4x MCP4725 12-bit DACs (`0x60` on mux channels `0..3`), driving 0–5V to 4–20 mA loop transmitters:
-   - **Ch 1**: Net Oil Flow (`m³/h`)
-   - **Ch 2**: Water Cut (`%`)
-   - **Ch 3**: Gross Flow (`m³/h`)
-   - **Ch 4**: Mixture Density (`kg/m³`)
-6. **Non-Volatile Memory**: MB85RC64TA / MB85RC256V I2C FRAM (`0x50`) with dual-bank A/B atomic CRC32 writes every 1 second for cumulative Net Oil, Water, Gross, Shift, and Oil Pulse counts.
+   - **CH1**: Gross Crude Flow Rate (`m³/h`)
+   - **CH2**: Net Oil Flow Rate (`m³/h`)
+   - **CH3**: Water Cut (`%`)
+   - **CH4**: Mixture Density (`kg/m³`)
+6. **Non-Volatile Memory**: MB85RC64TA / MB85RC256V I2C FRAM (`0x50`) with dual-bank A/B atomic CRC32 writes every 1 second for cumulative Net Oil Total, Total Water, Gross Crude Total, Batch/Shift totals, Oil Pulse counts, and FRAM Config Backup/Restore (`0x0400`).
 7. **Real-Time Clock**: DS3231 + CR2032 (`0x68`) providing timestamps and data-age diagnostics.
 8. **4-Ch 5V Optocoupler Relay Outputs**:
    - **Ch 1**: Flowmeter Comm-Loss / System Fault Alarm
@@ -82,29 +82,34 @@ Supports **Function Code 03 (Read Holding Registers)** and **Function Code 04 (R
 
 | Registers | Type | Description |
 |---|---|---|
-| `0..1` | `float32` | Gross Flow (`m³/h`) |
-| `2..3` | `float32` | Net Oil Flow (`m³/h`) |
-| `4..5` | `float32` | Water Flow (`m³/h`) |
+| `0..1` | `float32` | Gross Crude Flow Rate (`m³/h`) |
+| `2..3` | `float32` | Net Oil Flow Rate (`m³/h`) |
+| `4..5` | `float32` | Water Flow Rate (`m³/h`) |
 | `6..7` | `float32` | Water Cut (`%`) |
-| `8..9` | `float32` | Mixture Density (`kg/m³`) |
+| `8..9` | `float32` | Mixture Density (`kg/m³`, Coriolis measured) |
 | `10..11` | `float32` | Fluid Temperature (`°C`) |
-| `12..13` | `float32` | Temp-Compensated Oil Density (`kg/m³`) |
+| `12..13` | `float32` | Temp-Compensated Dry Oil Density (`kg/m³`) |
 | `14..15` | `float32` | Temp-Compensated Water Density (`kg/m³`) |
 | `16..17` | `float32` | Volume Correction Factor (VCF) |
-| `18..19` | `float32` | Cumulative Gross Total (`m³`) |
-| `20..21` | `float32` | Cumulative Net Oil Total (`m³`) |
-| `22..23` | `float32` | Cumulative Water Total (`m³`) |
-| `24..25` | `float32` | Shift Net Oil Total (`m³`) |
-| `26..27` | `float32` | Shift Water Total (`m³`) |
-| `28..35` | `float32` | Analog Outputs Ch1..Ch4 (`4.00–20.00 mA`) |
-| `36` | `uint16` | Fault Bitmask (`0x0001`=Comm, `0x0002`=HI-WC, `0x0010`=FRAM, `0x0020`=RTC, `0x0040`=DAC) |
+| `18..19` | `float32` | Gross Crude Total (`m³`) |
+| `20..21` | `float32` | Net Oil Total (`m³`) |
+| `22..23` | `float32` | Total Water (`m³`) |
+| `24..25` | `float32` | Batch / Shift Net Oil (`m³`) |
+| `26..27` | `float32` | Batch / Shift Water (`m³`) |
+| `28..35` | `float32` | Analog Outputs CH1..CH4 (`4.00–20.00 mA`: Gross, Net Oil, Water Cut, Density) |
+| `36` | `uint16` | Fault Bitmask (`Bit0`=Comm, `Bit1`=HI-WC, `Bit8`=Entrained Gas, `Bit9`=Unreliable Calc) |
 | `37` | `uint16` | Relay States Bitmask (Bits `0..3`) |
-| `38` | `uint16` | Input Mode (`0`=Modbus Meter, `1`=Bench Simulator) |
+| `38` | `uint16` | Input Mode (`0`=Coriolis Modbus, `1`=Bench Simulator) |
 | `39` | `uint16` | Meter Online (`1`=Online, `0`=Comm-Loss) |
 | `40` | `uint16` | Data Age (`seconds`) |
-| `41` | `uint16` | Hardware Health (`Bit0`=FRAM, `Bit1`=RTC, `Bit2`=DAC) |
+| `41` | `uint16` | Hardware Health (`Bit0`=FRAM, `Bit1`=RTC, `Bit2`=DAC, `Bit3`=CfgBackup) |
 | `42..43` | `uint32` | RTC Unix Timestamp |
 | `44..45` | `uint32` | Volumetric Oil Pulse Count |
+| `50..51` | `float32` | Dry Oil Reference Density @15°C (`kg/m³`) |
+| `52..53` | `float32` | Water Reference Density @15°C (`kg/m³`) |
+| `54..55` | `float32` | Mixture Mass Flow Rate (`kg/h`) |
+| `56` | `uint16` | Flow Input Type (`0`=Vol m³/h, `1`=Mass kg/h, `2`=Mass t/h) |
+| `57` | `uint16` | FRAM Config Backup Valid (`1`=Valid, `0`=None) |
 
 ## Build & Upload
 

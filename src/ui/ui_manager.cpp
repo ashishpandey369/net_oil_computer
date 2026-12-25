@@ -3,15 +3,15 @@
 #include "core/config_manager.h"
 #include "drivers/rtc_manager.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace noc {
 
 namespace {
-// Industrial Dark Theme Colors (RGB565 via lgfx::color565)
-constexpr uint32_t COL_BG       = 0x0B121E; // Deep slate navy
-constexpr uint32_t COL_PANEL    = 0x132033; // Card background
-constexpr uint32_t COL_PANEL_HI = 0x1D304A; // Highlighted row / tab
+constexpr uint32_t COL_BG       = 0x0B121E;
+constexpr uint32_t COL_PANEL    = 0x132033;
+constexpr uint32_t COL_PANEL_HI = 0x1D304A;
 constexpr uint32_t COL_BORDER   = 0x2B4366;
 constexpr uint32_t COL_TEXT     = 0xF1F5F9;
 constexpr uint32_t COL_MUTED    = 0x8BA3C7;
@@ -21,17 +21,26 @@ constexpr uint32_t COL_AMBER    = 0xF59E0B;
 constexpr uint32_t COL_RED      = 0xEF4444;
 constexpr uint32_t COL_BLUE     = 0x3B82F6;
 
-constexpr int8_t SETTINGS_COUNT = 12;
+constexpr int8_t SETTINGS_COUNT = 16;
 
 const char* varShortName(AnalogOutputVar v) {
     switch (v) {
         case AnalogOutputVar::NET_OIL_FLOW:  return "NET OIL";
         case AnalogOutputVar::WATER_CUT_PCT: return "WATER CUT";
-        case AnalogOutputVar::GROSS_FLOW:    return "GROSS FLW";
+        case AnalogOutputVar::GROSS_FLOW:    return "GROSS CRD";
         case AnalogOutputVar::WATER_FLOW:    return "WATER FLW";
-        case AnalogOutputVar::DENSITY:       return "DENSITY";
+        case AnalogOutputVar::DENSITY:       return "MIX DENS";
         case AnalogOutputVar::TEMPERATURE:   return "TEMP";
         default:                             return "UNK";
+    }
+}
+
+const char* flowTypeName(FlowInputType t) {
+    switch (t) {
+        case FlowInputType::MASS_KGH: return "MASS (kg/h)";
+        case FlowInputType::MASS_TH:  return "MASS (t/h)";
+        case FlowInputType::VOL_M3H:  return "VOL (m3/h)";
+        default:                      return "MASS (kg/h)";
     }
 }
 
@@ -52,6 +61,8 @@ const char* eventCodeName(uint8_t c) {
         case 3: return "COMM OK";
         case 4: return "HI-WC TRIP";
         case 5: return "TOT RESET";
+        case 6: return "GAS/UNREL";
+        case 7: return "CFG BACKUP";
         default: return "EVENT";
     }
 }
@@ -66,13 +77,15 @@ void UiManager::init(NocConfig& cfg) {
         lcd_.setTouchCalibrate(cfg.touchCalData);
     }
 
-    // Allocate 480x320 16-bit offscreen sprite in 8MB OPI PSRAM for flicker-free rendering
     canvas_.setPsram(true);
     canvas_.setColorDepth(16);
     spriteReady_ = canvas_.createSprite(480, 320);
 
     editCfg_ = cfg;
     toastMsg_[0] = '\0';
+    settingsUnlocked_ = false;
+    memset(pinEntry_, 0, sizeof(pinEntry_));
+    pinCursor_ = 0;
 }
 
 void UiManager::showToast(const char* msg, uint32_t nowMs) {
@@ -99,12 +112,10 @@ void UiManager::runTouchCalibration() {
 }
 
 void UiManager::update(KeyId key, uint32_t nowMs) {
-    // Poll hardware keypad
     if (key != KeyId::NONE) {
         handleKey(key, nowMs);
     }
 
-    // Poll XPT2046 resistive touch with edge-trigger debounce
     uint16_t tx = 0, ty = 0;
     bool touched = lcd_.getTouch(&tx, &ty);
     if (touched && !wasTouched_ && (nowMs - lastTouchMs_) > 160) {
@@ -113,7 +124,6 @@ void UiManager::update(KeyId key, uint32_t nowMs) {
     }
     wasTouched_ = touched;
 
-    // Render at ~10 Hz (100 ms) or immediately on interaction
     if ((nowMs - lastDrawMs_) >= 100 || key != KeyId::NONE) {
         lastDrawMs_ = nowMs;
         NocConfig cfg{};
@@ -126,12 +136,79 @@ void UiManager::update(KeyId key, uint32_t nowMs) {
     }
 }
 
+void UiManager::handlePinKey(KeyId key, uint32_t nowMs) {
+    if (key == KeyId::UP || key == KeyId::RIGHT) {
+        pinDigitHover_ = (pinDigitHover_ + 1) % 10;
+    } else if (key == KeyId::DOWN || key == KeyId::LEFT) {
+        pinDigitHover_ = (pinDigitHover_ + 9) % 10;
+    } else if (key == KeyId::ENTER) {
+        if (pinCursor_ < 4) {
+            pinEntry_[pinCursor_++] = static_cast<char>('0' + pinDigitHover_);
+            pinEntry_[pinCursor_] = '\0';
+        }
+        if (pinCursor_ == 4) {
+            NocConfig cfg{};
+            g_state.getConfig(cfg);
+            if (static_cast<uint16_t>(atoi(pinEntry_)) == cfg.configPin) {
+                settingsUnlocked_ = true;
+                g_state.getConfig(editCfg_);
+                showToast("Settings Unlocked", nowMs);
+            } else {
+                showToast("Invalid PIN", nowMs);
+            }
+            pinCursor_ = 0;
+            pinEntry_[0] = '\0';
+        }
+    }
+}
+
+void UiManager::handlePinTouch(uint16_t tx, uint16_t ty, uint32_t nowMs) {
+    // 4x3 keypad centered at x=120..360, y=104..268 (btn 56x38, gap 4)
+    if (tx < 120 || tx > 360 || ty < 104 || ty > 272) return;
+    int col = (tx - 120) / 60;
+    int row = (ty - 104) / 42;
+    if (col < 0 || col > 3 || row < 0 || row > 3) return;
+    // Grid: [1][2][3][DEL], [4][5][6][CLR], [7][8][9][OK], [*][0][#][OK]
+    int idx = row * 4 + col;
+    static const char* MAP[16] = {
+        "1","2","3","<",
+        "4","5","6","C",
+        "7","8","9","K",
+        "0","0","K","K"
+    };
+    const char ch = MAP[idx][0];
+    if (ch == '<') {
+        if (pinCursor_ > 0) pinEntry_[--pinCursor_] = '\0';
+    } else if (ch == 'C') {
+        pinCursor_ = 0;
+        pinEntry_[0] = '\0';
+    } else if (ch == 'K') {
+        NocConfig cfg{};
+        g_state.getConfig(cfg);
+        if (pinCursor_ == 4 && static_cast<uint16_t>(atoi(pinEntry_)) == cfg.configPin) {
+            settingsUnlocked_ = true;
+            g_state.getConfig(editCfg_);
+            showToast("Settings Unlocked", nowMs);
+        } else {
+            showToast("Invalid PIN", nowMs);
+        }
+        pinCursor_ = 0;
+        pinEntry_[0] = '\0';
+    } else if (pinCursor_ < 4) {
+        pinEntry_[pinCursor_++] = ch;
+        pinEntry_[pinCursor_] = '\0';
+    }
+}
+
 void UiManager::handleKey(KeyId key, uint32_t nowMs) {
     if (key == KeyId::MENU) {
-        editingSetting_ = false;
         screen_ = static_cast<UiScreen>((static_cast<uint8_t>(screen_) + 1) % 4);
         selectedRow_ = 0;
-        if (screen_ == UiScreen::SETTINGS) {
+        if (screen_ != UiScreen::SETTINGS) {
+            settingsUnlocked_ = false;
+            pinCursor_ = 0;
+            pinEntry_[0] = '\0';
+        } else {
             g_state.getConfig(editCfg_);
         }
         return;
@@ -147,9 +224,11 @@ void UiManager::handleKey(KeyId key, uint32_t nowMs) {
             NocConfig cfg{};
             g_state.getConfig(cfg);
             if (selectedRow_ == 0) {
-                cfg.simGrossFlowM3h = constrain(cfg.simGrossFlowM3h + dir * 2.5f, 0.0f, 150.0f);
+                float step = (cfg.flowInputType == FlowInputType::MASS_KGH) ? 2000.0f : 2.5f;
+                float maxV = (cfg.flowInputType == FlowInputType::MASS_KGH) ? 150000.0f : 150.0f;
+                cfg.simRawFlow = constrain(cfg.simRawFlow + dir * step, 0.0f, maxV);
             } else if (selectedRow_ == 1) {
-                cfg.simDensityKgM3 = constrain(cfg.simDensityKgM3 + dir * 5.0f, 700.0f, 1100.0f);
+                cfg.simDensityKgM3 = constrain(cfg.simDensityKgM3 + dir * 5.0f, 600.0f, 1100.0f);
             } else if (selectedRow_ == 2) {
                 cfg.simTempC = constrain(cfg.simTempC + dir * 1.0f, -10.0f, 120.0f);
             } else if (selectedRow_ == 3) {
@@ -167,11 +246,13 @@ void UiManager::handleKey(KeyId key, uint32_t nowMs) {
     }
 
     if (screen_ == UiScreen::SETTINGS) {
+        if (!settingsUnlocked_) {
+            handlePinKey(key, nowMs);
+            return;
+        }
         if (key == KeyId::UP) {
-            editingSetting_ = false;
             selectedRow_ = (selectedRow_ + SETTINGS_COUNT - 1) % SETTINGS_COUNT;
         } else if (key == KeyId::DOWN) {
-            editingSetting_ = false;
             selectedRow_ = (selectedRow_ + 1) % SETTINGS_COUNT;
         } else if (key == KeyId::LEFT) {
             adjustSetting(-1, nowMs);
@@ -184,35 +265,35 @@ void UiManager::handleKey(KeyId key, uint32_t nowMs) {
 }
 
 void UiManager::handleTouch(uint16_t tx, uint16_t ty, uint32_t nowMs) {
-    // Bottom Navigation Bar (y >= 288)
     if (ty >= 288) {
         uint8_t tab = tx / 120;
         if (tab > 3) tab = 3;
         screen_ = static_cast<UiScreen>(tab);
         selectedRow_ = 0;
-        editingSetting_ = false;
-        if (screen_ == UiScreen::SETTINGS) {
+        if (screen_ != UiScreen::SETTINGS) {
+            settingsUnlocked_ = false;
+            pinCursor_ = 0;
+            pinEntry_[0] = '\0';
+        } else {
             g_state.getConfig(editCfg_);
         }
         return;
     }
 
     if (screen_ == UiScreen::IO_AND_SIM) {
-        // Right panel simulator controls: x in [245..475]
         if (tx >= 245 && ty >= 40 && ty <= 280) {
             NocConfig cfg{};
             g_state.getConfig(cfg);
             if (ty >= 75 && ty < 120) {
-                float delta = (tx < 360) ? -2.5f : +2.5f;
-                cfg.simGrossFlowM3h = constrain(cfg.simGrossFlowM3h + delta, 0.0f, 150.0f);
+                float step = (cfg.flowInputType == FlowInputType::MASS_KGH) ? 2000.0f : 2.5f;
+                float maxV = (cfg.flowInputType == FlowInputType::MASS_KGH) ? 150000.0f : 150.0f;
+                cfg.simRawFlow = constrain(cfg.simRawFlow + ((tx < 360) ? -step : step), 0.0f, maxV);
                 g_state.setConfig(cfg);
             } else if (ty >= 122 && ty < 167) {
-                float delta = (tx < 360) ? -5.0f : +5.0f;
-                cfg.simDensityKgM3 = constrain(cfg.simDensityKgM3 + delta, 700.0f, 1100.0f);
+                cfg.simDensityKgM3 = constrain(cfg.simDensityKgM3 + ((tx < 360) ? -5.0f : 5.0f), 600.0f, 1100.0f);
                 g_state.setConfig(cfg);
             } else if (ty >= 169 && ty < 214) {
-                float delta = (tx < 360) ? -1.0f : +1.0f;
-                cfg.simTempC = constrain(cfg.simTempC + delta, -10.0f, 120.0f);
+                cfg.simTempC = constrain(cfg.simTempC + ((tx < 360) ? -1.0f : 1.0f), -10.0f, 120.0f);
                 g_state.setConfig(cfg);
             } else if (ty >= 220 && ty < 270) {
                 if (tx < 360) {
@@ -233,23 +314,26 @@ void UiManager::handleTouch(uint16_t tx, uint16_t ty, uint32_t nowMs) {
         return;
     }
 
-    if (screen_ == UiScreen::SETTINGS && ty >= 38 && ty < 284) {
-        int8_t pageStart = (selectedRow_ / 6) * 6;
-        int8_t clickedOffset = (ty - 40) / 40;
-        if (clickedOffset >= 0 && clickedOffset < 6) {
-            int8_t idx = pageStart + clickedOffset;
-            if (idx < SETTINGS_COUNT) {
-                selectedRow_ = idx;
-                if (tx >= 290 && tx < 380) {
-                    adjustSetting(-1, nowMs);
-                } else if (tx >= 380) {
-                    if (idx >= 8) {
+    if (screen_ == UiScreen::SETTINGS) {
+        if (!settingsUnlocked_) {
+            handlePinTouch(tx, ty, nowMs);
+            return;
+        }
+        if (ty >= 38 && ty < 284) {
+            int8_t pageStart = (selectedRow_ / 6) * 6;
+            int8_t clickedOffset = (ty - 40) / 40;
+            if (clickedOffset >= 0 && clickedOffset < 6) {
+                int8_t idx = pageStart + clickedOffset;
+                if (idx < SETTINGS_COUNT) {
+                    selectedRow_ = idx;
+                    if (tx >= 290 && tx < 380) {
+                        adjustSetting(-1, nowMs);
+                    } else if (tx >= 380) {
+                        if (idx >= 10) executeSettingAction(nowMs);
+                        else           adjustSetting(+1, nowMs);
+                    } else if (idx >= 10) {
                         executeSettingAction(nowMs);
-                    } else {
-                        adjustSetting(+1, nowMs);
                     }
-                } else if (idx >= 8) {
-                    executeSettingAction(nowMs);
                 }
             }
         }
@@ -265,24 +349,30 @@ void UiManager::adjustSetting(int8_t dir, uint32_t nowMs) {
                                      : InputSourceMode::BENCH_SIMULATOR;
             break;
         case 1:
-            editCfg_.oilDensityRefKgM3 = constrain(editCfg_.oilDensityRefKgM3 + dir * 2.5f, 650.0f, 980.0f);
+            editCfg_.flowInputType = static_cast<FlowInputType>((static_cast<uint8_t>(editCfg_.flowInputType) + 3 + dir) % 3);
             break;
         case 2:
-            editCfg_.waterDensityRefKgM3 = constrain(editCfg_.waterDensityRefKgM3 + dir * 2.5f, 950.0f, 1150.0f);
+            editCfg_.oilDensityRefKgM3 = constrain(editCfg_.oilDensityRefKgM3 + dir * 2.5f, 650.0f, 980.0f);
             break;
         case 3:
-            editCfg_.oilThermalExpPerC = constrain(editCfg_.oilThermalExpPerC + dir * 0.00005f, 0.0001f, 0.0020f);
+            editCfg_.waterDensityRefKgM3 = constrain(editCfg_.waterDensityRefKgM3 + dir * 2.5f, 950.0f, 1150.0f);
             break;
         case 4:
-            editCfg_.hiWaterCutPct = constrain(editCfg_.hiWaterCutPct + dir * 1.0f, 5.0f, 95.0f);
+            editCfg_.oilThermalExpPerC = constrain(editCfg_.oilThermalExpPerC + dir * 0.00005f, 0.0001f, 0.0020f);
             break;
         case 5:
-            editCfg_.oilPulseVolumeM3 = constrain(editCfg_.oilPulseVolumeM3 + dir * 0.05f, 0.01f, 5.0f);
+            editCfg_.hiWaterCutPct = constrain(editCfg_.hiWaterCutPct + dir * 1.0f, 5.0f, 95.0f);
             break;
         case 6:
-            editCfg_.meterSlaveId = static_cast<uint8_t>(constrain(static_cast<int>(editCfg_.meterSlaveId) + dir, 1, 247));
+            editCfg_.gasDensityTolKgM3 = constrain(editCfg_.gasDensityTolKgM3 + dir * 2.5f, 5.0f, 80.0f);
             break;
         case 7:
+            editCfg_.oilPulseVolumeM3 = constrain(editCfg_.oilPulseVolumeM3 + dir * 0.05f, 0.01f, 5.0f);
+            break;
+        case 8:
+            editCfg_.meterSlaveId = static_cast<uint8_t>(constrain(static_cast<int>(editCfg_.meterSlaveId) + dir, 1, 247));
+            break;
+        case 9:
             editCfg_.floatOrder = static_cast<FloatByteOrder>((static_cast<uint8_t>(editCfg_.floatOrder) + 4 + dir) % 4);
             break;
         default:
@@ -292,20 +382,30 @@ void UiManager::adjustSetting(int8_t dir, uint32_t nowMs) {
 
 void UiManager::executeSettingAction(uint32_t nowMs) {
     switch (selectedRow_) {
-        case 8:
+        case 10:
             ConfigManager::save(editCfg_);
             g_state.setConfig(editCfg_);
             showToast("Settings Saved to NVS", nowMs);
             break;
-        case 9:
-            g_state.requestResetShiftTotals();
-            showToast("Shift Totals Reset", nowMs);
+        case 11:
+            ConfigManager::save(editCfg_);
+            g_state.setConfig(editCfg_);
+            g_state.requestConfigBackup();
+            showToast("Config Backed Up to FRAM", nowMs);
             break;
-        case 10:
+        case 12:
+            g_state.requestConfigRestore();
+            showToast("Restoring Config from FRAM", nowMs);
+            break;
+        case 13:
+            g_state.requestResetShiftTotals();
+            showToast("Batch/Shift Totals Reset", nowMs);
+            break;
+        case 14:
             g_state.requestResetAllTotals();
             showToast("All Totals Reset", nowMs);
             break;
-        case 11:
+        case 15:
             runTouchCalibration();
             break;
         default:
@@ -323,15 +423,18 @@ void UiManager::render(const NocConfig& cfg, const ProcessData& proc, const Tota
     switch (screen_) {
         case UiScreen::DASHBOARD:  drawDashboard(g, cfg, proc, tot); break;
         case UiScreen::IO_AND_SIM: drawIoAndSim(g, cfg, proc);       break;
-        case UiScreen::SETTINGS:   drawSettings(g);                  break;
+        case UiScreen::SETTINGS:
+            if (settingsUnlocked_) drawSettings(g);
+            else                   drawPinPrompt(g);
+            break;
         case UiScreen::LOGS:       drawLogs(g, cfg, proc);           break;
     }
 
     drawNavBar(g);
 
     if (toastMsg_[0] != '\0' && static_cast<int32_t>(toastEndMs_ - nowMs) > 0) {
-        g.fillRoundRect(110, 248, 260, 28, 6, COL_BLUE);
-        g.drawRoundRect(110, 248, 260, 28, 6, COL_TEXT);
+        g.fillRoundRect(100, 248, 280, 28, 6, COL_BLUE);
+        g.drawRoundRect(100, 248, 280, 28, 6, COL_TEXT);
         g.setTextColor(COL_TEXT);
         g.setTextDatum(MC_DATUM);
         g.drawString(toastMsg_, 240, 262, 2);
@@ -343,49 +446,48 @@ void UiManager::render(const NocConfig& cfg, const ProcessData& proc, const Tota
 }
 
 void UiManager::drawHeader(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc) {
-    g.fillRect(0, 0, 480, 30, 0x0F1B2D);
-    g.drawFastHLine(0, 30, 480, COL_BORDER);
+    g.fillRect(0, 0, 480, 28, 0x0F1B2D);
+    g.drawFastHLine(0, 28, 480, COL_BORDER);
 
     g.setTextDatum(ML_DATUM);
     g.setTextColor(COL_CYAN);
-    g.drawString("NOC", 8, 15, 2);
+    g.drawString("NOC", 8, 14, 2);
 
-    // Source / Link Badge
     uint32_t linkCol = COL_BLUE;
     const char* linkTxt = "SIMULATOR";
     if (cfg.inputMode == InputSourceMode::MODBUS_FLOWMETER) {
         linkCol = proc.flowmeterOnline ? COL_GREEN : COL_RED;
         linkTxt = proc.flowmeterOnline ? "METER OK" : "COMM LOSS";
     }
-    g.fillRoundRect(52, 5, 92, 20, 4, linkCol);
+    g.fillRoundRect(48, 4, 88, 20, 4, linkCol);
     g.setTextDatum(MC_DATUM);
     g.setTextColor(COL_BG);
-    g.drawString(linkTxt, 98, 15, 1);
+    g.drawString(linkTxt, 92, 14, 1);
 
-    // Fault / Alarm Pill
     const uint16_t activeAlarms = proc.faultMask & ~FaultBit::SIMULATOR_ACT;
     if (activeAlarms == 0) {
-        g.fillRoundRect(152, 5, 118, 20, 4, 0x113624);
-        g.drawRoundRect(152, 5, 118, 20, 4, COL_GREEN);
+        g.fillRoundRect(142, 4, 128, 20, 4, 0x113624);
+        g.drawRoundRect(142, 4, 128, 20, 4, COL_GREEN);
         g.setTextColor(COL_GREEN);
-        g.drawString("SYS NORMAL", 211, 15, 1);
+        g.drawString("SYS NORMAL", 206, 14, 1);
     } else {
-        g.fillRoundRect(152, 5, 118, 20, 4, COL_RED);
+        g.fillRoundRect(142, 4, 128, 20, 4, COL_RED);
         g.setTextColor(COL_TEXT);
         const char* fStr = (activeAlarms & FaultBit::FLOWMETER_COMM) ? "FAULT: COMM"
+                         : (activeAlarms & FaultBit::ENTRAINED_GAS)  ? "ALARM: GAS/UNREL"
+                         : (activeAlarms & FaultBit::UNRELIABLE_CALC)? "ALARM: UNRELIABLE"
                          : (activeAlarms & FaultBit::HIGH_WATER_CUT) ? "ALARM: HI-WC"
                                                                      : "FAULT ACTIVE";
-        g.drawString(fStr, 211, 15, 1);
+        g.drawString(fStr, 206, 14, 1);
     }
 
-    // RTC Clock + Data Age
     char ts[24]{};
     RtcManager::formatTimestamp(proc.unixTime, ts, sizeof(ts));
     char rightStr[32]{};
     snprintf(rightStr, sizeof(rightStr), "%s | %lus", ts + 11, static_cast<unsigned long>(proc.dataAgeSec));
     g.setTextDatum(MR_DATUM);
     g.setTextColor(COL_TEXT);
-    g.drawString(rightStr, 472, 15, 2);
+    g.drawString(rightStr, 472, 14, 2);
 }
 
 void UiManager::drawNavBar(LovyanGFX& g) {
@@ -404,112 +506,126 @@ void UiManager::drawNavBar(LovyanGFX& g) {
 }
 
 void UiManager::drawDashboard(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc, const TotalizerData& tot) {
-    char buf[48]{};
+    char buf[64]{};
 
-    // --- Hero Card 1: Net Oil Flow ---
-    g.fillRoundRect(8, 36, 228, 86, 6, COL_PANEL);
-    g.drawRoundRect(8, 36, 228, 86, 6, COL_BORDER);
+    // --- Row 1 Hero Cards (y=32..106) ---
+    g.fillRoundRect(8, 32, 228, 74, 6, COL_PANEL);
+    g.drawRoundRect(8, 32, 228, 74, 6, COL_BORDER);
     g.setTextDatum(TL_DATUM);
     g.setTextColor(COL_MUTED);
-    g.drawString("NET OIL FLOW (m3/h)", 16, 42, 2);
+    g.drawString("NET OIL FLOW RATE (m3/h)", 16, 37, 1);
     snprintf(buf, sizeof(buf), "%.2f", proc.netOilFlowM3h);
     g.setTextColor(COL_CYAN);
-    g.drawString(buf, 16, 64, 6);
+    g.drawString(buf, 16, 53, 6);
 
-    // --- Hero Card 2: Water Cut (%) ---
     const bool hiWc = (proc.faultMask & FaultBit::HIGH_WATER_CUT) != 0;
     const uint32_t wcCol = hiWc ? COL_RED : (proc.waterCutPct > cfg.hiWaterCutPct * 0.8f ? COL_AMBER : COL_GREEN);
-    g.fillRoundRect(244, 36, 228, 86, 6, COL_PANEL);
-    g.drawRoundRect(244, 36, 228, 86, 6, hiWc ? COL_RED : COL_BORDER);
+    g.fillRoundRect(244, 32, 228, 74, 6, COL_PANEL);
+    g.drawRoundRect(244, 32, 228, 74, 6, hiWc ? COL_RED : COL_BORDER);
     g.setTextColor(COL_MUTED);
-    g.drawString("WATER CUT (%)", 252, 42, 2);
+    g.drawString("WATER CUT (%)", 252, 37, 1);
     snprintf(buf, sizeof(buf), "%.1f%%", proc.waterCutPct);
     g.setTextColor(wcCol);
-    g.drawString(buf, 252, 62, 6);
+    g.drawString(buf, 252, 50, 6);
 
-    // Water Cut Progress Bar + HI-WC Setpoint Marker
-    g.fillRect(252, 108, 212, 8, 0x0A111C);
+    g.fillRect(252, 93, 212, 7, 0x0A111C);
     int barW = static_cast<int>((constrain(proc.waterCutPct, 0.0f, 100.0f) / 100.0f) * 212.0f);
-    g.fillRect(252, 108, barW, 8, wcCol);
+    g.fillRect(252, 93, barW, 7, wcCol);
     int tripX = 252 + static_cast<int>((constrain(cfg.hiWaterCutPct, 0.0f, 100.0f) / 100.0f) * 212.0f);
-    g.drawFastVLine(tripX, 105, 14, COL_TEXT);
+    g.drawFastVLine(tripX, 90, 13, COL_TEXT);
 
-    // --- Middle Row: 4 Live Metric Cards ---
+    // --- Row 2: 4 Live Process Metric Cards (y=110..162) ---
     struct Metric { const char* title; const char* unit; float val; const char* fmt; uint32_t col; };
     Metric metrics[4] = {
-        {"GROSS FLOW", "m3/h",  proc.grossFlowM3h, "%.2f", COL_TEXT},
-        {"WATER FLOW", "m3/h",  proc.waterFlowM3h, "%.2f", COL_BLUE},
-        {"DENSITY",    "kg/m3", proc.densityKgM3,  "%.1f", COL_AMBER},
-        {"TEMP",       "deg C", proc.temperatureC, "%.1f", COL_TEXT}
+        {"GROSS CRUDE FLOW", "m3/h",  proc.grossFlowM3h, "%.2f", COL_TEXT},
+        {"WATER FLOW",       "m3/h",  proc.waterFlowM3h, "%.2f", COL_BLUE},
+        {"MIXTURE DENSITY",  "kg/m3", proc.densityKgM3,  "%.1f", COL_AMBER},
+        {"TEMPERATURE",      "deg C", proc.temperatureC, "%.1f", COL_TEXT}
     };
     for (int i = 0; i < 4; ++i) {
         int x = 8 + i * 118;
-        g.fillRoundRect(x, 128, 112, 62, 5, COL_PANEL);
-        g.drawRoundRect(x, 128, 112, 62, 5, COL_BORDER);
+        g.fillRoundRect(x, 110, 112, 52, 5, COL_PANEL);
+        g.drawRoundRect(x, 110, 112, 52, 5, COL_BORDER);
         g.setTextDatum(TL_DATUM);
         g.setTextColor(COL_MUTED);
-        g.drawString(metrics[i].title, x + 6, 133, 1);
+        g.drawString(metrics[i].title, x + 5, 114, 1);
         snprintf(buf, sizeof(buf), metrics[i].fmt, metrics[i].val);
         g.setTextColor(metrics[i].col);
-        g.drawString(buf, x + 6, 147, 4);
+        g.drawString(buf, x + 5, 127, 4);
         g.setTextColor(COL_MUTED);
-        g.drawString(metrics[i].unit, x + 6, 174, 1);
+        g.drawString(metrics[i].unit, x + 5, 150, 1);
     }
 
-    // --- Totalizers Panel (FRAM-backed) ---
-    g.fillRoundRect(8, 196, 464, 54, 5, COL_PANEL);
-    g.drawRoundRect(8, 196, 464, 54, 5, COL_BORDER);
+    // --- Row 3: Separate Dry Oil Density & Water Density Cards (#7, #8) (y=166..202) ---
+    g.fillRoundRect(8, 166, 228, 36, 5, COL_PANEL);
+    g.drawRoundRect(8, 166, 228, 36, 5, COL_BORDER);
+    g.setTextDatum(TL_DATUM);
     g.setTextColor(COL_MUTED);
-    g.drawString("TOTALIZERS (FRAM)", 16, 200, 1);
-
-    snprintf(buf, sizeof(buf), "NET OIL: %.2f m3", tot.netOilTotalM3);
+    g.drawString("DRY OIL DENSITY (kg/m3)", 14, 170, 1);
+    snprintf(buf, sizeof(buf), "Ref 15C: %.1f  |  @T: %.1f", cfg.oilDensityRefKgM3, proc.compOilDensityKgM3);
     g.setTextColor(COL_CYAN);
-    g.drawString(buf, 16, 214, 2);
+    g.drawString(buf, 14, 183, 1);
 
-    snprintf(buf, sizeof(buf), "WATER: %.2f m3", tot.waterTotalM3);
-    g.setTextColor(COL_BLUE);
-    g.drawString(buf, 176, 214, 2);
-
-    snprintf(buf, sizeof(buf), "GROSS: %.2f m3", tot.grossTotalM3);
-    g.setTextColor(COL_TEXT);
-    g.drawString(buf, 324, 214, 2);
-
-    snprintf(buf, sizeof(buf), "SHIFT OIL: %.2f m3  |  PULSES: %lu  |  VCF: %.4f",
-             tot.shiftNetOilM3, static_cast<unsigned long>(tot.oilPulseCount), proc.vcf);
+    g.fillRoundRect(244, 166, 228, 36, 5, COL_PANEL);
+    g.drawRoundRect(244, 166, 228, 36, 5, COL_BORDER);
     g.setTextColor(COL_MUTED);
-    g.drawString(buf, 16, 234, 1);
+    g.drawString("WATER DENSITY (kg/m3)", 250, 170, 1);
+    snprintf(buf, sizeof(buf), "Ref 15C: %.1f |  @T: %.1f", cfg.waterDensityRefKgM3, proc.compWaterDensityKgM3);
+    g.setTextColor(COL_BLUE);
+    g.drawString(buf, 250, 183, 1);
 
-    // --- Bottom Strip: 4-20 mA & Relay Mini Indicators ---
-    g.fillRoundRect(8, 255, 464, 28, 4, 0x0F1B2D);
-    g.drawRoundRect(8, 255, 464, 28, 4, COL_BORDER);
+    // --- Row 4: FRAM Totalizers (#11, #13, #14) (y=206..253) ---
+    g.fillRoundRect(8, 206, 464, 47, 5, COL_PANEL);
+    g.drawRoundRect(8, 206, 464, 47, 5, COL_BORDER);
+
+    snprintf(buf, sizeof(buf), "NET OIL TOT: %.2f m3", tot.netOilTotalM3);
+    g.setTextColor(COL_CYAN);
+    g.drawString(buf, 14, 212, 1);
+
+    snprintf(buf, sizeof(buf), "TOTAL WATER: %.2f m3", tot.waterTotalM3);
+    g.setTextColor(COL_BLUE);
+    g.drawString(buf, 166, 212, 1);
+
+    snprintf(buf, sizeof(buf), "GROSS CRUDE TOT: %.2f m3", tot.grossTotalM3);
+    g.setTextColor(COL_TEXT);
+    g.drawString(buf, 314, 212, 1);
+
+    snprintf(buf, sizeof(buf), "SHIFT OIL: %.2f m3 | MASS: %.0f kg/h | PLS: %lu | VCF: %.4f",
+             tot.shiftNetOilM3, proc.massFlowKgH,
+             static_cast<unsigned long>(tot.oilPulseCount), proc.vcf);
+    g.setTextColor(COL_MUTED);
+    g.drawString(buf, 14, 232, 1);
+
+    // --- Row 5: 4-20 mA & Relay Mini Strip (y=257..283) ---
+    g.fillRoundRect(8, 257, 464, 26, 4, 0x0F1B2D);
+    g.drawRoundRect(8, 257, 464, 26, 4, COL_BORDER);
     g.setTextDatum(ML_DATUM);
     for (int i = 0; i < 4; ++i) {
         snprintf(buf, sizeof(buf), "AO%d:%.1fmA", i + 1, proc.dacMilliamps[i]);
         g.setTextColor(proc.dacOk ? COL_GREEN : COL_AMBER);
-        g.drawString(buf, 14 + i * 76, 269, 1);
+        g.drawString(buf, 14 + i * 76, 270, 1);
     }
     const char* rNames[4] = {"R1", "R2", "R3", "R4"};
     for (int i = 0; i < 4; ++i) {
         int rx = 328 + i * 35;
-        g.fillRoundRect(rx, 260, 30, 18, 3, proc.relayState[i] ? COL_AMBER : 0x1E293B);
+        g.fillRoundRect(rx, 261, 30, 18, 3, proc.relayState[i] ? COL_AMBER : 0x1E293B);
         g.setTextDatum(MC_DATUM);
         g.setTextColor(proc.relayState[i] ? COL_BG : COL_MUTED);
-        g.drawString(rNames[i], rx + 15, 269, 1);
+        g.drawString(rNames[i], rx + 15, 270, 1);
     }
 }
 
 void UiManager::drawIoAndSim(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc) {
     char buf[48]{};
 
-    // Left Column: 4-20 mA Channels + Relays
-    g.fillRoundRect(8, 36, 230, 246, 6, COL_PANEL);
-    g.drawRoundRect(8, 36, 230, 246, 6, COL_BORDER);
+    g.fillRoundRect(8, 34, 230, 248, 6, COL_PANEL);
+    g.drawRoundRect(8, 34, 230, 248, 6, COL_BORDER);
     g.setTextDatum(TL_DATUM);
     g.setTextColor(COL_CYAN);
-    g.drawString("4-20 mA OUTPUTS (MCP4725)", 16, 42, 2);
+    g.drawString("4-20 mA OUTPUTS (MCP4725)", 16, 40, 2);
 
     for (int i = 0; i < 4; ++i) {
-        int y = 66 + i * 36;
+        int y = 64 + i * 36;
         snprintf(buf, sizeof(buf), "Ch%d %s", i + 1, varShortName(cfg.analogCh[i].variable));
         g.setTextColor(COL_TEXT);
         g.drawString(buf, 16, y, 1);
@@ -526,32 +642,33 @@ void UiManager::drawIoAndSim(LovyanGFX& g, const NocConfig& cfg, const ProcessDa
     }
 
     g.setTextColor(COL_CYAN);
-    g.drawString("RELAY OUTPUTS", 16, 212, 2);
+    g.drawString("RELAY OUTPUTS", 16, 210, 2);
     const char* rLbl[4] = {"R1:FAULT", "R2:HI-WC", "R3:PULSE", "R4:SPARE"};
     for (int i = 0; i < 4; ++i) {
         int rx = 16 + (i % 2) * 108;
-        int ry = 234 + (i / 2) * 22;
+        int ry = 232 + (i / 2) * 22;
         g.fillRoundRect(rx, ry, 102, 18, 3, proc.relayState[i] ? COL_AMBER : 0x1E293B);
         g.setTextDatum(MC_DATUM);
         g.setTextColor(proc.relayState[i] ? COL_BG : COL_MUTED);
         g.drawString(rLbl[i], rx + 51, ry + 9, 1);
     }
 
-    // Right Column: 3-Knob Bench Simulator Controls
-    g.fillRoundRect(244, 36, 228, 246, 6, COL_PANEL);
-    g.drawRoundRect(244, 36, 228, 246, 6, COL_BORDER);
+    g.fillRoundRect(244, 34, 228, 248, 6, COL_PANEL);
+    g.drawRoundRect(244, 34, 228, 248, 6, COL_BORDER);
     g.setTextDatum(TL_DATUM);
     g.setTextColor(COL_CYAN);
-    g.drawString("3-KNOB BENCH SIMULATOR", 252, 42, 2);
+    g.drawString("3-KNOB BENCH SIMULATOR", 252, 40, 2);
 
+    const char* flowUnit = (cfg.flowInputType == FlowInputType::MASS_KGH) ? "kg/h"
+                         : (cfg.flowInputType == FlowInputType::MASS_TH)  ? "t/h" : "m3/h";
     struct SimRow { const char* name; float val; const char* unit; };
     SimRow rows[3] = {
-        {"Flow",    cfg.simGrossFlowM3h, "m3/h"},
-        {"Density", cfg.simDensityKgM3,  "kg/m3"},
-        {"Temp",    cfg.simTempC,        "C"}
+        {"Flow",    cfg.simRawFlow,     flowUnit},
+        {"Density", cfg.simDensityKgM3, "kg/m3"},
+        {"Temp",    cfg.simTempC,       "C"}
     };
     for (int i = 0; i < 3; ++i) {
-        int y = 74 + i * 48;
+        int y = 72 + i * 48;
         bool sel = (selectedRow_ == i);
         g.fillRoundRect(252, y, 212, 40, 4, sel ? COL_PANEL_HI : 0x0F1B2D);
         g.drawRoundRect(252, y, 212, 40, 4, sel ? COL_CYAN : COL_BORDER);
@@ -561,12 +678,13 @@ void UiManager::drawIoAndSim(LovyanGFX& g, const NocConfig& cfg, const ProcessDa
         g.drawString("-", 270, y + 20, 4);
         g.drawString("+", 446, y + 20, 4);
 
-        snprintf(buf, sizeof(buf), "%s: %.1f %s", rows[i].name, rows[i].val, rows[i].unit);
+        snprintf(buf, sizeof(buf), (i == 0 && cfg.flowInputType == FlowInputType::MASS_KGH)
+                                     ? "%s: %.0f %s" : "%s: %.1f %s",
+                 rows[i].name, rows[i].val, rows[i].unit);
         g.setTextColor(COL_TEXT);
         g.drawString(buf, 358, y + 20, 2);
     }
 
-    // Mode & Spare Relay Buttons
     bool sel3 = (selectedRow_ == 3);
     g.fillRoundRect(252, 224, 102, 46, 5, cfg.inputMode == InputSourceMode::BENCH_SIMULATOR ? COL_BLUE : COL_GREEN);
     if (sel3) g.drawRoundRect(252, 224, 102, 46, 5, COL_TEXT);
@@ -579,6 +697,45 @@ void UiManager::drawIoAndSim(LovyanGFX& g, const NocConfig& cfg, const ProcessDa
     g.drawString("TOGGLE R4", 413, 247, 2);
 }
 
+void UiManager::drawPinPrompt(LovyanGFX& g) {
+    g.fillRoundRect(60, 36, 360, 244, 8, COL_PANEL);
+    g.drawRoundRect(60, 36, 360, 244, 8, COL_BORDER);
+    g.setTextDatum(MC_DATUM);
+    g.setTextColor(COL_CYAN);
+    g.drawString("SETTINGS LOCKED - ENTER 4-DIGIT PIN", 240, 54, 2);
+
+    char maskBuf[16]{};
+    snprintf(maskBuf, sizeof(maskBuf), "%c %c %c %c  [%u]",
+             pinCursor_ > 0 ? '*' : '_',
+             pinCursor_ > 1 ? '*' : '_',
+             pinCursor_ > 2 ? '*' : '_',
+             pinCursor_ > 3 ? '*' : '_',
+             pinDigitHover_);
+    g.fillRoundRect(120, 68, 240, 28, 4, 0x0A111C);
+    g.drawRoundRect(120, 68, 240, 28, 4, COL_CYAN);
+    g.setTextColor(COL_TEXT);
+    g.drawString(maskBuf, 240, 82, 2);
+
+    static const char* LABELS[16] = {
+        "1","2","3","DEL",
+        "4","5","6","CLR",
+        "7","8","9","OK",
+        "0","0","OK","OK"
+    };
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            int x = 120 + c * 60;
+            int y = 104 + r * 42;
+            const char* lbl = LABELS[r * 4 + c];
+            uint32_t bg = (strcmp(lbl, "OK") == 0) ? COL_GREEN : 0x1E293B;
+            g.fillRoundRect(x, y, 56, 38, 4, bg);
+            g.drawRoundRect(x, y, 56, 38, 4, COL_BORDER);
+            g.setTextColor(strcmp(lbl, "OK") == 0 ? COL_BG : COL_TEXT);
+            g.drawString(lbl, x + 28, y + 19, 2);
+        }
+    }
+}
+
 void UiManager::drawSettings(LovyanGFX& g) {
     int pageStart = (selectedRow_ / 6) * 6;
     char valBuf[32]{};
@@ -587,7 +744,7 @@ void UiManager::drawSettings(LovyanGFX& g) {
         int idx = pageStart + row;
         if (idx >= SETTINGS_COUNT) break;
 
-        int y = 38 + row * 40;
+        int y = 36 + row * 40;
         bool sel = (idx == selectedRow_);
         g.fillRoundRect(8, y, 464, 35, 4, sel ? COL_PANEL_HI : COL_PANEL);
         g.drawRoundRect(8, y, 464, 35, 4, sel ? COL_CYAN : COL_BORDER);
@@ -597,24 +754,30 @@ void UiManager::drawSettings(LovyanGFX& g) {
             case 0: label = "Input Mode";
                     snprintf(valBuf, sizeof(valBuf), "%s",
                              editCfg_.inputMode == InputSourceMode::BENCH_SIMULATOR ? "BENCH SIM" : "RS485 MODBUS"); break;
-            case 1: label = "Oil Ref Density (15C)";
+            case 1: label = "Flowmeter Input Type";
+                    snprintf(valBuf, sizeof(valBuf), "%s", flowTypeName(editCfg_.flowInputType)); break;
+            case 2: label = "Dry Oil Density (15C)";
                     snprintf(valBuf, sizeof(valBuf), "%.1f kg/m3", editCfg_.oilDensityRefKgM3); break;
-            case 2: label = "Water Ref Density (15C)";
+            case 3: label = "Water Density (15C)";
                     snprintf(valBuf, sizeof(valBuf), "%.1f kg/m3", editCfg_.waterDensityRefKgM3); break;
-            case 3: label = "Oil Thermal Expansion";
+            case 4: label = "Oil Thermal Expansion";
                     snprintf(valBuf, sizeof(valBuf), "%.5f /C", editCfg_.oilThermalExpPerC); break;
-            case 4: label = "HI-WC Alarm Setpoint";
+            case 5: label = "HI-WC Alarm Setpoint";
                     snprintf(valBuf, sizeof(valBuf), "%.1f %%", editCfg_.hiWaterCutPct); break;
-            case 5: label = "Oil Pulse Volume (R3)";
+            case 6: label = "Gas Detect Margin";
+                    snprintf(valBuf, sizeof(valBuf), "%.1f kg/m3", editCfg_.gasDensityTolKgM3); break;
+            case 7: label = "Oil Pulse Volume (R3)";
                     snprintf(valBuf, sizeof(valBuf), "%.2f m3", editCfg_.oilPulseVolumeM3); break;
-            case 6: label = "Coriolis Meter Slave ID";
+            case 8: label = "Coriolis Meter Slave ID";
                     snprintf(valBuf, sizeof(valBuf), "ID %u", editCfg_.meterSlaveId); break;
-            case 7: label = "Modbus Float Byte Order";
+            case 9: label = "Modbus Float Byte Order";
                     snprintf(valBuf, sizeof(valBuf), "%s", floatOrderName(editCfg_.floatOrder)); break;
-            case 8: label = "[ACTION] Save Settings"; snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
-            case 9: label = "[ACTION] Reset Shift Totals"; snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
-            case 10: label = "[ACTION] Reset ALL Totals"; snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
-            case 11: label = "[ACTION] Touch Calibration"; snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 10: label = "[ACTION] Save Settings";      snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 11: label = "[ACTION] Backup Cfg to FRAM"; snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 12: label = "[ACTION] Restore Cfg FRAM";   snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 13: label = "[ACTION] Reset Batch/Shift";  snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 14: label = "[ACTION] Reset ALL Totals";   snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
+            case 15: label = "[ACTION] Touch Calibration";  snprintf(valBuf, sizeof(valBuf), "ENTER / TAP"); break;
         }
 
         g.setTextDatum(ML_DATUM);
@@ -622,27 +785,29 @@ void UiManager::drawSettings(LovyanGFX& g) {
         g.drawString(label, 18, y + 17, 2);
 
         g.setTextDatum(MR_DATUM);
-        g.setTextColor(idx >= 8 ? COL_AMBER : COL_GREEN);
+        g.setTextColor(idx >= 10 ? COL_AMBER : COL_GREEN);
         g.drawString(valBuf, 460, y + 17, 2);
     }
 }
 
 void UiManager::drawLogs(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc) {
-    char buf[64]{};
+    char buf[72]{};
 
-    // Hardware Diagnostics Summary
-    g.fillRoundRect(8, 36, 464, 64, 6, COL_PANEL);
-    g.drawRoundRect(8, 36, 464, 64, 6, COL_BORDER);
+    g.fillRoundRect(8, 34, 464, 66, 6, COL_PANEL);
+    g.drawRoundRect(8, 34, 464, 66, 6, COL_BORDER);
     g.setTextDatum(TL_DATUM);
     g.setTextColor(COL_CYAN);
-    g.drawString("HARDWARE & BUS DIAGNOSTICS", 16, 42, 2);
+    g.drawString("HARDWARE & BUS DIAGNOSTICS", 16, 40, 2);
 
-    snprintf(buf, sizeof(buf), "FRAM: %s  |  RTC(DS3231): %s  |  4xDAC(TCA): %s",
-             proc.framOk ? "OK" : "ERR", proc.rtcOk ? "OK" : "ERR", proc.dacOk ? "OK" : "ERR");
+    snprintf(buf, sizeof(buf), "FRAM:%s | CfgBkup:%s | RTC:%s | 4xDAC:%s",
+             proc.framOk ? "OK" : "ERR",
+             proc.framCfgBackupOk ? "OK" : "NONE",
+             proc.rtcOk ? "OK" : "ERR",
+             proc.dacOk ? "OK" : "ERR");
     g.setTextColor((proc.framOk && proc.rtcOk && proc.dacOk) ? COL_GREEN : COL_AMBER);
-    g.drawString(buf, 16, 62, 1);
+    g.drawString(buf, 16, 60, 1);
 
-    snprintf(buf, sizeof(buf), "Port1 Master OK:%lu Err:%lu  |  Port2 Slave ID:%u (%lu bps)",
+    snprintf(buf, sizeof(buf), "Port1 Master OK:%lu Err:%lu | Port2 Slave ID:%u (%lu bps)",
              static_cast<unsigned long>(proc.masterPollOkCount),
              static_cast<unsigned long>(proc.masterPollErrCount),
              cfg.slaveId,
@@ -650,7 +815,6 @@ void UiManager::drawLogs(LovyanGFX& g, const NocConfig& cfg, const ProcessData& 
     g.setTextColor(COL_MUTED);
     g.drawString(buf, 16, 78, 1);
 
-    // Event Log Table
     g.fillRoundRect(8, 106, 464, 176, 6, COL_PANEL);
     g.drawRoundRect(8, 106, 464, 176, 6, COL_BORDER);
     g.setTextColor(COL_CYAN);
@@ -668,9 +832,10 @@ void UiManager::drawLogs(LovyanGFX& g, const NocConfig& cfg, const ProcessData& 
     for (size_t i = 0; i < count; ++i) {
         int y = 136 + static_cast<int>(i) * 18;
         RtcManager::formatTimestamp(entries[i].unixTime, ts, sizeof(ts));
-        snprintf(buf, sizeof(buf), "%s  |  %-10s  |  WC: %.1f%%  |  Mask: 0x%02X",
+        snprintf(buf, sizeof(buf), "%s | %-10s | WC:%5.1f%% | 0x%03X",
                  ts, eventCodeName(entries[i].eventCode), entries[i].waterCutPct, entries[i].faultMask);
-        g.setTextColor((entries[i].eventCode == 2 || entries[i].eventCode == 4) ? COL_AMBER : COL_TEXT);
+        const bool warn = (entries[i].eventCode == 2 || entries[i].eventCode == 4 || entries[i].eventCode == 6);
+        g.setTextColor(warn ? COL_AMBER : COL_TEXT);
         g.drawString(buf, 16, y, 1);
     }
 }

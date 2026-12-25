@@ -58,7 +58,7 @@ void SystemState::setTotalizer(const TotalizerData& in) {
     }
 }
 
-void SystemState::updateMeterInputs(float grossFlowM3h,
+void SystemState::updateMeterInputs(float rawFlow,
                                     float densityKgM3,
                                     float temperatureC,
                                     bool commOk,
@@ -67,10 +67,10 @@ void SystemState::updateMeterInputs(float grossFlowM3h,
                                     uint32_t errCount) {
     if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
         if (commOk) {
-            proc_.grossFlowM3h  = grossFlowM3h;
-            proc_.densityKgM3   = densityKgM3;
-            proc_.temperatureC  = temperatureC;
-            proc_.lastMeterRxMs = rxTimestampMs;
+            proc_.rawMeterFlow    = rawFlow;
+            proc_.densityKgM3     = densityKgM3;
+            proc_.temperatureC    = temperatureC;
+            proc_.lastMeterRxMs   = rxTimestampMs;
             proc_.flowmeterOnline = true;
         } else {
             proc_.flowmeterOnline = false;
@@ -81,11 +81,11 @@ void SystemState::updateMeterInputs(float grossFlowM3h,
     }
 }
 
-void SystemState::updateSimInputs(float grossFlowM3h, float densityKgM3, float tempC) {
+void SystemState::updateSimInputs(float rawFlow, float densityKgM3, float tempC) {
     if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        cfg_.simGrossFlowM3h = grossFlowM3h;
-        cfg_.simDensityKgM3  = densityKgM3;
-        cfg_.simTempC        = tempC;
+        cfg_.simRawFlow     = rawFlow;
+        cfg_.simDensityKgM3 = densityKgM3;
+        cfg_.simTempC       = tempC;
         xSemaphoreGive(mutex_);
     }
 }
@@ -106,7 +106,6 @@ size_t SystemState::getEvents(EventLogEntry* outBuf, size_t maxEntries) const {
     if (!outBuf || maxEntries == 0) return 0;
     if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
         const size_t n = (eventCount_ < maxEntries) ? eventCount_ : maxEntries;
-        // Return newest-first
         for (size_t i = 0; i < n; ++i) {
             size_t idx = (eventHead_ + MAX_EVENT_LOG - 1 - i) % MAX_EVENT_LOG;
             outBuf[i] = events_[idx];
@@ -118,53 +117,44 @@ size_t SystemState::getEvents(EventLogEntry* outBuf, size_t maxEntries) const {
 }
 
 void SystemState::requestResetShiftTotals() {
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        flagResetShift_ = true;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { flagResetShift_ = true; xSemaphoreGive(mutex_); }
 }
-
 void SystemState::requestResetAllTotals() {
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        flagResetAll_ = true;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { flagResetAll_ = true; xSemaphoreGive(mutex_); }
 }
-
 void SystemState::requestSpareRelayToggle() {
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        flagToggleSpare_ = true;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { flagToggleSpare_ = true; xSemaphoreGive(mutex_); }
+}
+void SystemState::requestConfigBackup() {
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { flagCfgBackup_ = true; xSemaphoreGive(mutex_); }
+}
+void SystemState::requestConfigRestore() {
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { flagCfgRestore_ = true; xSemaphoreGive(mutex_); }
 }
 
 bool SystemState::consumeResetShiftTotals() {
     bool res = false;
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        res = flagResetShift_;
-        flagResetShift_ = false;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { res = flagResetShift_; flagResetShift_ = false; xSemaphoreGive(mutex_); }
     return res;
 }
-
 bool SystemState::consumeResetAllTotals() {
     bool res = false;
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        res = flagResetAll_;
-        flagResetAll_ = false;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { res = flagResetAll_; flagResetAll_ = false; xSemaphoreGive(mutex_); }
     return res;
 }
-
 bool SystemState::consumeSpareRelayToggle() {
     bool res = false;
-    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) {
-        res = flagToggleSpare_;
-        flagToggleSpare_ = false;
-        xSemaphoreGive(mutex_);
-    }
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { res = flagToggleSpare_; flagToggleSpare_ = false; xSemaphoreGive(mutex_); }
+    return res;
+}
+bool SystemState::consumeConfigBackup() {
+    bool res = false;
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { res = flagCfgBackup_; flagCfgBackup_ = false; xSemaphoreGive(mutex_); }
+    return res;
+}
+bool SystemState::consumeConfigRestore() {
+    bool res = false;
+    if (mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE) { res = flagCfgRestore_; flagCfgRestore_ = false; xSemaphoreGive(mutex_); }
     return res;
 }
 

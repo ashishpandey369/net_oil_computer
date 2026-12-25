@@ -26,17 +26,24 @@ private:
 
     UiScreen screen_ = UiScreen::DASHBOARD;
     int8_t selectedRow_ = 0;
-    bool editingSetting_ = false;
     uint32_t lastDrawMs_ = 0;
     uint32_t lastTouchMs_ = 0;
     bool wasTouched_ = false;
     char toastMsg_[48]{};
     uint32_t toastEndMs_ = 0;
 
+    // Password-protected Settings (#24)
+    bool settingsUnlocked_ = false;
+    char pinEntry_[5]{};
+    uint8_t pinCursor_ = 0;
+    uint8_t pinDigitHover_ = 0;
+
     NocConfig editCfg_{};
 
     void showToast(const char* msg, uint32_t nowMs);
     void handleKey(KeyId key, uint32_t nowMs);
+    void handlePinKey(KeyId key, uint32_t nowMs);
+    void handlePinTouch(uint16_t tx, uint16_t ty, uint32_t nowMs);
     void handleTouch(uint16_t tx, uint16_t ty, uint32_t nowMs);
     void adjustSetting(int8_t dir, uint32_t nowMs);
     void executeSettingAction(uint32_t nowMs);
@@ -46,6 +53,7 @@ private:
     void drawNavBar(LovyanGFX& g);
     void drawDashboard(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc, const TotalizerData& tot);
     void drawIoAndSim(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc);
+    void drawPinPrompt(LovyanGFX& g);
     void drawSettings(LovyanGFX& g);
     void drawLogs(LovyanGFX& g, const NocConfig& cfg, const ProcessData& proc);
 };

@@ -133,15 +133,22 @@ void ModbusSlaveManager::syncShadowRegisters(const NocConfig& cfg,
         static_cast<uint16_t>(proc.dataAgeSec > 65535 ? 65535 : proc.dataAgeSec);
 
     uint16_t hwHealth = 0;
-    if (proc.framOk) hwHealth |= (1U << 0);
-    if (proc.rtcOk)  hwHealth |= (1U << 1);
-    if (proc.dacOk)  hwHealth |= (1U << 2);
+    if (proc.framOk)          hwHealth |= (1U << 0);
+    if (proc.rtcOk)           hwHealth |= (1U << 1);
+    if (proc.dacOk)           hwHealth |= (1U << 2);
+    if (proc.framCfgBackupOk) hwHealth |= (1U << 3);
     s_shadowRegs[ModbusSlaveMap::REG_HW_HEALTH_MASK] = hwHealth;
 
     writeU32ToRegs(ModbusSlaveMap::REG_UNIX_TIME_HI, proc.unixTime);
     writeU32ToRegs(ModbusSlaveMap::REG_OIL_PULSE_HI, tot.oilPulseCount);
     writeU32ToRegs(ModbusSlaveMap::REG_POLL_OK_HI,   proc.masterPollOkCount);
     writeU32ToRegs(ModbusSlaveMap::REG_POLL_ERR_HI,  proc.masterPollErrCount);
+
+    writeFloatToRegs(ModbusSlaveMap::REG_REF_OIL_DENS,   cfg.oilDensityRefKgM3);
+    writeFloatToRegs(ModbusSlaveMap::REG_REF_WATER_DENS, cfg.waterDensityRefKgM3);
+    writeFloatToRegs(ModbusSlaveMap::REG_MASS_FLOW_KGH,  proc.massFlowKgH);
+    s_shadowRegs[ModbusSlaveMap::REG_FLOW_INPUT_TYPE] = static_cast<uint16_t>(cfg.flowInputType);
+    s_shadowRegs[ModbusSlaveMap::REG_CFG_BACKUP_OK]   = proc.framCfgBackupOk ? 1 : 0;
 
     xSemaphoreGive(s_regMutex);
 }

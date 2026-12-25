@@ -148,7 +148,7 @@ void ModbusMasterManager::loop(const NocConfig& cfg, uint32_t nowMs) {
     if (cfg.inputMode == InputSourceMode::BENCH_SIMULATOR) {
         if ((nowMs - lastPollMs_) >= 200) {
             lastPollMs_ = nowMs;
-            g_state.updateMeterInputs(cfg.simGrossFlowM3h,
+            g_state.updateMeterInputs(cfg.simRawFlow,
                                       cfg.simDensityKgM3,
                                       cfg.simTempC,
                                       true,

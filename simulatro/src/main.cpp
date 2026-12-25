@@ -6,15 +6,15 @@
 #include "pins.h"
 
 // =============================================================================
-// Coriolis Flowmeter 3-Knob Simulator (Modbus RTU Slave)
+// Coriolis Mass Flowmeter 3-Knob Simulator (Modbus RTU Slave)
 // Matches NOC Port 1 Master default settings:
 //   Slave ID : 1
 //   Baud     : 9600 8N1
 //   FC       : 04 (Read Input Registers) and 03 (Read Holding Registers)
 //   Registers (IEEE-754 float32 ABCD big-endian, 2 regs each):
-//     0..1 : Gross Flow (m3/h)
-//     2..3 : Mixture Density (kg/m3)
-//     4..5 : Fluid Temperature (C)
+//     0..1 : Mixture Mass Flow (kg/h, default) or Vol Flow (m3/h)
+//     2..3 : Mixture Density (kg/m3, 750..1050 — <835 tests Entrained Gas alarm)
+//     4..5 : Fluid Temperature (C, 5..95)
 // =============================================================================
 
 namespace {
@@ -22,9 +22,11 @@ namespace {
 constexpr uint8_t  SIM_SLAVE_ID   = 1;
 constexpr uint32_t SIM_BAUD_RATE  = 9600;
 
-constexpr float FLOW_MIN_M3H      = 0.0f;
-constexpr float FLOW_MAX_M3H      = 120.0f;
-constexpr float DENS_MIN_KGM3     = 780.0f;
+constexpr float MASS_MIN_KGH      = 0.0f;
+constexpr float MASS_MAX_KGH      = 120000.0f;
+constexpr float VOL_MIN_M3H       = 0.0f;
+constexpr float VOL_MAX_M3H       = 120.0f;
+constexpr float DENS_MIN_KGM3     = 750.0f;
 constexpr float DENS_MAX_KGM3     = 1050.0f;
 constexpr float TEMP_MIN_C        = 5.0f;
 constexpr float TEMP_MAX_C        = 95.0f;
@@ -35,16 +37,17 @@ ModbusServerRTU*  g_mbServer  = nullptr;
 SemaphoreHandle_t g_regMutex  = nullptr;
 uint16_t          g_regs[REG_COUNT]{};
 
-float g_emaFlow = 42.5f;
-float g_emaDens = 885.0f;
-float g_emaTemp = 32.0f;
+bool  g_massMode       = true; // Default: Coriolis Mass Flow (kg/h)
+float g_emaFlow        = 37612.5f;
+float g_emaDens        = 885.0f;
+float g_emaTemp        = 32.0f;
 
 bool  g_manualOverride = false;
-float g_ovrFlow = 42.5f;
-float g_ovrDens = 885.0f;
-float g_ovrTemp = 32.0f;
+float g_ovrFlow        = 37612.5f;
+float g_ovrDens        = 885.0f;
+float g_ovrTemp        = 32.0f;
 
-volatile uint32_t g_pollCount = 0;
+volatile uint32_t g_pollCount  = 0;
 volatile uint32_t g_lastPollMs = 0;
 
 char   g_cliBuf[96]{};
@@ -106,13 +109,22 @@ void handleCliLine(char* line) {
     if (strcmp(line, "help") == 0) {
         Serial.println(F("\n=== Coriolis 3-Knob Simulator CLI ==="));
         Serial.println(F("  status                    - Show current values & poll count"));
+        Serial.println(F("  unit mass | vol           - Switch Knob 1 between kg/h and m3/h"));
         Serial.println(F("  set <flow> <dens> <temp>  - Override knob values via Serial"));
         Serial.println(F("  knobs                     - Return to live 3-potentiometer readings"));
     } else if (strcmp(line, "status") == 0) {
-        Serial.printf("Mode=%s | Flow=%.2f m3/h | Dens=%.1f kg/m3 | Temp=%.1f C | Polls=%lu\n",
-                      g_manualOverride ? "SERIAL_OVERRIDE" : "KNOBS",
-                      g_emaFlow, g_emaDens, g_emaTemp,
+        Serial.printf("Mode=%s (%s) | Flow=%.1f %s | Dens=%.1f kg/m3 | Temp=%.1f C | Polls=%lu\n",
+                      g_manualOverride ? "OVERRIDE" : "KNOBS",
+                      g_massMode ? "MASS" : "VOL",
+                      g_emaFlow, g_massMode ? "kg/h" : "m3/h",
+                      g_emaDens, g_emaTemp,
                       static_cast<unsigned long>(g_pollCount));
+    } else if (strcmp(line, "unit mass") == 0) {
+        g_massMode = true;
+        Serial.println(F("Knob 1 set to Mass Flow (0..120000 kg/h)."));
+    } else if (strcmp(line, "unit vol") == 0) {
+        g_massMode = false;
+        Serial.println(F("Knob 1 set to Volumetric Flow (0..120 m3/h)."));
     } else if (strcmp(line, "knobs") == 0) {
         g_manualOverride = false;
         Serial.println(F("Switched to live 3-knob ADC mode."));
@@ -123,9 +135,9 @@ void handleCliLine(char* line) {
             g_ovrDens = d;
             g_ovrTemp = t;
             g_manualOverride = true;
-            Serial.printf("Override active: Flow=%.2f m3/h, Dens=%.1f kg/m3, Temp=%.1f C\n", f, d, t);
+            Serial.printf("Override active: Flow=%.1f, Dens=%.1f kg/m3, Temp=%.1f C\n", f, d, t);
         } else {
-            Serial.println(F("Usage: set <flow_m3h> <density_kgm3> <temp_c>"));
+            Serial.println(F("Usage: set <flow> <density_kgm3> <temp_c>"));
         }
     } else {
         Serial.println(F("Unknown command. Type 'help'."));
@@ -184,11 +196,12 @@ void loop() {
         g_emaDens = g_ovrDens;
         g_emaTemp = g_ovrTemp;
     } else {
-        const float rawFlow = FLOW_MIN_M3H + readPotNormalized(PIN_POT_FLOW)    * (FLOW_MAX_M3H - FLOW_MIN_M3H);
+        const float fMin = g_massMode ? MASS_MIN_KGH : VOL_MIN_M3H;
+        const float fMax = g_massMode ? MASS_MAX_KGH : VOL_MAX_M3H;
+        const float rawFlow = fMin + readPotNormalized(PIN_POT_FLOW) * (fMax - fMin);
         const float rawDens = DENS_MIN_KGM3 + readPotNormalized(PIN_POT_DENSITY) * (DENS_MAX_KGM3 - DENS_MIN_KGM3);
-        const float rawTemp = TEMP_MIN_C   + readPotNormalized(PIN_POT_TEMP)    * (TEMP_MAX_C   - TEMP_MIN_C);
+        const float rawTemp = TEMP_MIN_C + readPotNormalized(PIN_POT_TEMP) * (TEMP_MAX_C - TEMP_MIN_C);
 
-        // Smooth potentiometer jitter (EMA alpha = 0.20)
         constexpr float ALPHA = 0.20f;
         g_emaFlow = g_emaFlow * (1.0f - ALPHA) + rawFlow * ALPHA;
         g_emaDens = g_emaDens * (1.0f - ALPHA) + rawDens * ALPHA;
@@ -202,7 +215,6 @@ void loop() {
         xSemaphoreGive(g_regMutex);
     }
 
-    // Pulse onboard LED briefly whenever NOC polls over RS-485
     const bool recentlyPolled = (g_lastPollMs > 0) && ((millis() - g_lastPollMs) < 120);
     digitalWrite(PIN_STATUS_LED, recentlyPolled ? HIGH : LOW);
 

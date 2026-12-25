@@ -45,13 +45,15 @@ void RelayOutputs::update(const NocConfig& cfg,
                           TotalizerData& tot,
                           double& pulseVolumeAccumM3,
                           uint32_t nowMs) {
-    // --- Channel 1: Flowmeter Comm-Loss / Critical Fault Alarm ---
+    // --- Channel 1: Comm-Loss / Gas / Unreliable Calc / Critical Fault Alarm ---
     const bool criticalFault = (proc.faultMask & (FaultBit::FLOWMETER_COMM |
                                                   FaultBit::FRAM_ERROR |
-                                                  FaultBit::DAC_ERROR)) != 0;
+                                                  FaultBit::DAC_ERROR |
+                                                  FaultBit::ENTRAINED_GAS |
+                                                  FaultBit::UNRELIABLE_CALC)) != 0;
     const bool ch1Energized = cfg.faultRelayFailSafe ? !criticalFault : criticalFault;
     writeChannel(0, ch1Energized);
-    proc.relayState[0] = criticalFault; // Logical fault active state
+    proc.relayState[0] = criticalFault;
 
     // --- Channel 2: High Water Cut (HI-WC) Alarm w/ Hysteresis & Delay ---
     if (!hiWcLatched_) {
