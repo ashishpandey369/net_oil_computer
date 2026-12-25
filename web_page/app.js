@@ -1,4 +1,4 @@
-// Net Oil Computer (NOC) Full Web Dashboard, TFT Mirror & Hardware Pinout Guide
+// Net Oil Computer (NOC) Live SCADA Dashboard & 3.5" TFT Mirror
 (() => {
   const modbus = new ModbusRtuSerial();
   let demoMode = true;
@@ -30,47 +30,6 @@
     pollErr: 0
   };
 
-  // Exact Pinout Data from include/pins.h & simulatro/include/pins.h
-  const NOC_PINS = [
-    ['3.5" ILI9488 SPI TFT + Touch', 'MOSI / T_DIN', 'GPIO 11', 'SPI2 / FSPI', 'Shared display & XPT2046 MOSI'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'SCLK / T_CLK', 'GPIO 12', 'SPI2 / FSPI', 'Shared SPI clock (40 MHz write)'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'MISO / T_DO', 'GPIO 13', 'SPI2 / FSPI', 'Shared display & touch MISO'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'TFT_CS', 'GPIO 10', 'SPI2 CS0', 'ILI9488 Chip Select'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'TFT_DC (RS)', 'GPIO 9', 'GPIO Out', 'Data / Command select'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'TFT_RST', 'GPIO 14', 'GPIO Out', 'Display hardware reset'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'TFT_BL (LED)', 'GPIO 21', 'PWM Ch 7', 'Backlight brightness control'],
-    ['3.5" ILI9488 SPI TFT + Touch', 'TOUCH_CS (T_CS)', 'GPIO 15', 'SPI2 CS1', 'XPT2046 resistive touch CS (polled)'],
-    ['Shared I2C Bus', 'I2C_SDA', 'GPIO 8', 'I2C 400 kHz', 'TCA9548A (0x70), FRAM (0x50), DS3231 (0x68)'],
-    ['Shared I2C Bus', 'I2C_SCL', 'GPIO 18', 'I2C 400 kHz', '3.3V logic + 4.7k pull-ups'],
-    ['4-20 mA Analog Outputs (x4)', 'TCA9548A Ch0..Ch3', 'via GPIO 8/18', '0x70 -> 0x60', 'Ch0 Net Oil, Ch1 WC%, Ch2 Gross, Ch3 Density'],
-    ['RS-485 Port 1 (Master)', 'RS485_M_TX', 'GPIO 17', 'UART1 TX', 'To Waveshare TTL-RS485 #1 (Coriolis Meter)'],
-    ['RS-485 Port 1 (Master)', 'RS485_M_RX', 'GPIO 16', 'UART1 RX', 'Auto-direction module (DE/RE = -1)'],
-    ['RS-485 Port 2 (Slave)', 'RS485_S_TX', 'GPIO 4', 'UART2 TX', 'To Waveshare TTL-RS485 #2 (PC / SCADA)'],
-    ['RS-485 Port 2 (Slave)', 'RS485_S_RX', 'GPIO 5', 'UART2 RX', 'Auto-direction module (DE/RE = -1)'],
-    ['4-Ch 5V Optocoupler Relays', 'RELAY_1 (FAULT)', 'GPIO 39', 'Active-LOW', 'Flowmeter Comm-Loss / System Fault Alarm'],
-    ['4-Ch 5V Optocoupler Relays', 'RELAY_2 (HI-WC)', 'GPIO 40', 'Active-LOW', 'High Water Cut Alarm w/ hysteresis & delay'],
-    ['4-Ch 5V Optocoupler Relays', 'RELAY_3 (PULSE)', 'GPIO 41', 'Active-LOW', 'Volumetric Oil Pulse Output'],
-    ['4-Ch 5V Optocoupler Relays', 'RELAY_4 (SPARE)', 'GPIO 42', 'Active-LOW', 'Spare / Auxiliary output'],
-    ['Front-Panel Tactile Keypad', 'BTN_MENU', 'GPIO 1', 'INPUT_PULLUP', 'Cycle screen tabs (Active-LOW to GND)'],
-    ['Front-Panel Tactile Keypad', 'BTN_UP', 'GPIO 2', 'INPUT_PULLUP', 'Navigate up / increment'],
-    ['Front-Panel Tactile Keypad', 'BTN_DOWN', 'GPIO 6', 'INPUT_PULLUP', 'Navigate down / decrement'],
-    ['Front-Panel Tactile Keypad', 'BTN_LEFT', 'GPIO 7', 'INPUT_PULLUP', 'Decrease parameter / move left'],
-    ['Front-Panel Tactile Keypad', 'BTN_RIGHT', 'GPIO 38', 'INPUT_PULLUP', 'Increase parameter / move right'],
-    ['Front-Panel Tactile Keypad', 'BTN_ENTER', 'GPIO 47', 'INPUT_PULLUP', 'Confirm / Execute action'],
-    ['Status LEDs', 'LED_COMM_OK', 'GPIO 43', 'GPIO Out', 'Front-panel Green Comm-OK LED + resistor'],
-    ['Status LEDs', 'LED_ALARM', 'GPIO 44', 'GPIO Out', 'Front-panel Red Alarm LED + resistor'],
-    ['Status LEDs', 'LED_RGB', 'GPIO 48', 'WS2812', 'DevKitC-1 onboard RGB status LED']
-  ];
-
-  const SIM_PINS = [
-    ['Knob 1: Gross Flow (0..120 m3/h)', 'GPIO 34', 'Potentiometer 1 wiper (ADC1, 0..3.3V)'],
-    ['Knob 2: Density (780..1050 kg/m3)', 'GPIO 35', 'Potentiometer 2 wiper (ADC1, 0..3.3V)'],
-    ['Knob 3: Fluid Temp (5..95 C)', 'GPIO 32', 'Potentiometer 3 wiper (ADC1, 0..3.3V)'],
-    ['RS-485 TX (Slave ID 1, 9600 bps)', 'GPIO 17', 'To TTL-RS485 RXD/DI -> NOC Port 1 A+/B-'],
-    ['RS-485 RX (Slave ID 1, 9600 bps)', 'GPIO 16', 'To TTL-RS485 TXD/RO -> NOC Port 1 A+/B-'],
-    ['Status LED', 'GPIO 2', 'Flashes on each Modbus poll from NOC']
-  ];
-
   const els = {
     connectBtn: document.getElementById('connectBtn'),
     demoBtn: document.getElementById('demoBtn'),
@@ -87,50 +46,8 @@
     lblDemoTemp: document.getElementById('lblDemoTemp'),
     trendCanvas: document.getElementById('trendCanvas'),
     tftCanvas: document.getElementById('tftCanvas'),
-    regTableBody: document.getElementById('regTableBody'),
-    nocPinsBody: document.getElementById('nocPinsBody'),
-    simPinsBody: document.getElementById('simPinsBody'),
-    pinSearchInput: document.getElementById('pinSearchInput')
+    regTableBody: document.getElementById('regTableBody')
   };
-
-  // --- Top-Level View Tabs (per modern-web-guidance tabs pattern) ---
-  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  const panels = [document.getElementById('panel-scada'), document.getElementById('panel-hw')];
-
-  function selectTab(idx) {
-    tabs.forEach((tab, i) => {
-      const sel = i === idx;
-      tab.setAttribute('aria-selected', String(sel));
-      tab.tabIndex = sel ? 0 : -1;
-      panels[i].hidden = !sel;
-    });
-  }
-
-  tabs.forEach((tab, idx) => {
-    tab.addEventListener('click', () => selectTab(idx));
-    tab.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-        selectTab(next);
-        tabs[next].focus();
-      }
-    });
-  });
-
-  // --- Pinout Tables ---
-  function renderPins(filter = '') {
-    const q = filter.trim().toLowerCase();
-    const rows = NOC_PINS.filter((r) => !q || r.some((cell) => cell.toLowerCase().includes(q)));
-    els.nocPinsBody.innerHTML = rows.map(([sub, sig, gpio, bus, note]) =>
-      `<tr><td>${sub}</td><td><strong>${sig}</strong></td><td><span class="gpio-pill">${gpio}</span></td><td>${bus}</td><td>${note}</td></tr>`
-    ).join('');
-  }
-  renderPins();
-  els.simPinsBody.innerHTML = SIM_PINS.map(([sig, gpio, conn]) =>
-    `<tr><td><strong>${sig}</strong></td><td><span class="gpio-pill">${gpio}</span></td><td>${conn}</td></tr>`
-  ).join('');
-  els.pinSearchInput.addEventListener('input', (e) => renderPins(e.target.value));
 
   // --- Process Math (Demo Mode matches src/core/noc_math.cpp) ---
   function computeDemoTelemetry() {
@@ -342,7 +259,7 @@
       });
     } else {
       rRect(8, 36, 464, 64, 6, C.PANEL, C.BORDER);
-      txt('HARDWARE & BUS DIAGNOSTICS', 16, 42, C.CYAN, 11, 'left', 'top', true);
+      txt('DIAGNOSTICS & SYSTEM STATUS', 16, 42, C.CYAN, 11, 'left', 'top', true);
       txt(`FRAM: ${(d.hwHealth & 1) ? 'OK' : 'ERR'}  |  RTC: ${(d.hwHealth & 2) ? 'OK' : 'ERR'}  |  4xDAC: ${(d.hwHealth & 4) ? 'OK' : 'ERR'}`, 16, 62, C.GREEN, 10);
       txt(`Port1 Master OK:${d.pollOk} Err:${d.pollErr}  |  Port2 Slave ID:${els.slaveId.value}`, 16, 78, C.MUTED, 10);
       rRect(8, 106, 464, 176, 6, C.PANEL, C.BORDER);
@@ -461,7 +378,7 @@
     };
     setHw('hwFram', (d.hwHealth & 0x01) !== 0, 'FRAM: OK', 'FRAM: ERR');
     setHw('hwRtc', (d.hwHealth & 0x02) !== 0, 'RTC (DS3231): OK', 'RTC: ERR');
-    setHw('hwDac', (d.hwHealth & 0x04) !== 0, '4×DAC (TCA9548A): OK', 'DAC: ERR');
+    setHw('hwDac', (d.hwHealth & 0x04) !== 0, '4×DAC: OK', 'DAC: ERR');
     setHw('hwPort1', d.meterOnline === 1, 'PORT 1: ONLINE', 'PORT 1: COMM LOSS');
 
     const banner = document.getElementById('faultBanner');

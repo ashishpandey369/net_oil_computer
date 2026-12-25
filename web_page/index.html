@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <title>Net Oil Computer (NOC) — Full SCADA Dashboard &amp; Hardware Guide</title>
+  <title>Net Oil Computer (NOC) — SCADA Dashboard</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -12,8 +12,8 @@
     <div class="brand">
       <span class="brand-badge">NOC</span>
       <div>
-        <h1>Net Oil Computer — Control &amp; Telemetry Suite</h1>
-        <p class="subtitle">ESP32-S3 DevKitC-1 (N16R8) &bull; RS-485 Port 2 SCADA &amp; Hardware Reference</p>
+        <h1>Net Oil Computer — SCADA Dashboard</h1>
+        <p class="subtitle">RS-485 Port 2 Live Telemetry, TFT Mirror &amp; Data Logger</p>
       </div>
     </div>
 
@@ -38,296 +38,198 @@
     </div>
   </header>
 
-  <nav class="tab-bar" aria-label="Workspace Views">
-    <div class="tablist" role="tablist" aria-label="NOC Views">
-      <button type="button" role="tab" id="tab-scada" aria-selected="true" tabindex="0">Live SCADA &amp; TFT Mirror</button>
-      <button type="button" role="tab" id="tab-hw" aria-selected="false" tabindex="-1">Hardware Images &amp; Pin Connections</button>
-    </div>
-  </nav>
-
   <main class="dashboard">
-    <!-- TAB 1: LIVE SCADA & TFT MIRROR -->
-    <div id="panel-scada" role="tabpanel" aria-labelledby="tab-scada">
-      <div class="panel-inner">
-        <!-- Alarm Banner -->
-        <section id="faultBanner" class="banner banner-ok" aria-live="polite">
-          <strong id="faultTitle">SYSTEM NORMAL</strong>
-          <span id="faultDetail">All process, FRAM, RTC, and DAC checks nominal.</span>
-          <span class="rtc-stamp">RTC: <time id="rtcTime">--</time> | Data Age: <span id="dataAge">--</span>s</span>
-        </section>
+    <div class="panel-inner">
+      <!-- Alarm Banner -->
+      <section id="faultBanner" class="banner banner-ok" aria-live="polite">
+        <strong id="faultTitle">SYSTEM NORMAL</strong>
+        <span id="faultDetail">All process, FRAM, RTC, and DAC checks nominal.</span>
+        <span class="rtc-stamp">RTC: <time id="rtcTime">--</time> | Data Age: <span id="dataAge">--</span>s</span>
+      </section>
 
-        <!-- Primary Process KPIs -->
-        <section class="kpi-grid" aria-label="Primary Process Telemetry">
-          <article class="card card-hero">
-            <div class="card-head">
-              <h2>Net Oil Flow</h2>
-              <span class="unit">m&sup3;/h</span>
-            </div>
-            <div class="kpi-value accent-cyan" id="valNetOil">0.00</div>
-            <p class="kpi-sub">VCF: <span id="valVcf">1.0000</span> &bull; Comp Oil &rho;: <span id="valCompOil">850.0</span> kg/m&sup3;</p>
-          </article>
-
-          <article class="card card-hero">
-            <div class="card-head">
-              <h2>Water Cut</h2>
-              <span class="unit">%</span>
-            </div>
-            <div class="kpi-value accent-green" id="valWaterCut">0.0%</div>
-            <div class="progress-track" aria-label="Water Cut percentage">
-              <div id="wcBar" class="progress-fill" style="inline-size: 0%"></div>
-            </div>
-            <p class="kpi-sub">Comp Water &rho;: <span id="valCompWater">1000.0</span> kg/m&sup3;</p>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Gross Flow</h2>
-              <span class="unit">m&sup3;/h</span>
-            </div>
-            <div class="kpi-value" id="valGrossFlow">0.00</div>
-            <p class="kpi-sub">Meter Link: <span id="valMeterLink">ONLINE</span></p>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Water Flow</h2>
-              <span class="unit">m&sup3;/h</span>
-            </div>
-            <div class="kpi-value accent-blue" id="valWaterFlow">0.00</div>
-            <p class="kpi-sub">Input Source: <span id="valInputMode">SIM</span></p>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Mixture Density</h2>
-              <span class="unit">kg/m&sup3;</span>
-            </div>
-            <div class="kpi-value accent-amber" id="valDensity">0.0</div>
-            <p class="kpi-sub">Polls OK/Err: <span id="valPollStats">0 / 0</span></p>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Fluid Temp</h2>
-              <span class="unit">&deg;C</span>
-            </div>
-            <div class="kpi-value" id="valTemp">0.0</div>
-            <p class="kpi-sub">Oil Pulses: <span id="valPulses">0</span></p>
-          </article>
-        </section>
-
-        <!-- Live 3.5" ILI9488 TFT Screen Mirror + Interactive Demo Controls -->
-        <section class="mirror-grid">
-          <article class="card tft-card">
-            <div class="card-head">
-              <h2>3.5&Prime; ILI9488 TFT Live Display Mirror (480&times;320)</h2>
-              <span class="unit">Tap screen tabs or front-panel buttons</span>
-            </div>
-            <canvas id="tftCanvas" width="480" height="320"></canvas>
-            <div class="keypad-row" role="group" aria-label="Virtual Front-Panel Keypad">
-              <button type="button" class="btn-key" data-key="MENU">MENU</button>
-              <button type="button" class="btn-key" data-key="UP">UP</button>
-              <button type="button" class="btn-key" data-key="DOWN">DOWN</button>
-              <button type="button" class="btn-key" data-key="LEFT">LEFT</button>
-              <button type="button" class="btn-key" data-key="RIGHT">RIGHT</button>
-              <button type="button" class="btn-key" data-key="ENTER">ENTER</button>
-            </div>
-          </article>
-
-          <div class="side-stack">
-            <article class="card" id="demoPanel">
-              <h2>3-Knob Flowmeter Simulator (Demo Controls)</h2>
-              <div class="slider-group">
-                <label>Knob 1 &bull; Gross Flow: <strong id="lblDemoFlow">42.5 m&sup3;/h</strong>
-                  <input id="simFlow" type="range" min="0" max="120" step="0.5" value="42.5" />
-                </label>
-                <label>Knob 2 &bull; Density: <strong id="lblDemoDens">885.0 kg/m&sup3;</strong>
-                  <input id="simDens" type="range" min="780" max="1050" step="0.5" value="885" />
-                </label>
-                <label>Knob 3 &bull; Temperature: <strong id="lblDemoTemp">32.0 &deg;C</strong>
-                  <input id="simTemp" type="range" min="5" max="95" step="0.5" value="32" />
-                </label>
-              </div>
-            </article>
-
-            <article class="card">
-              <h2>FRAM Non-Volatile Totalizers</h2>
-              <dl class="tot-list">
-                <div><dt>Cumulative Net Oil</dt><dd id="totNetOil">0.00 m&sup3;</dd></div>
-                <div><dt>Cumulative Water</dt><dd id="totWater">0.00 m&sup3;</dd></div>
-                <div><dt>Cumulative Gross</dt><dd id="totGross">0.00 m&sup3;</dd></div>
-                <div><dt>Shift Net Oil</dt><dd id="totShiftOil">0.00 m&sup3;</dd></div>
-                <div><dt>Shift Water</dt><dd id="totShiftWater">0.00 m&sup3;</dd></div>
-              </dl>
-            </article>
-          </div>
-        </section>
-
-        <!-- Real-Time Trend Chart -->
-        <article class="card chart-card">
+      <!-- Primary Process KPIs -->
+      <section class="kpi-grid" aria-label="Primary Process Telemetry">
+        <article class="card card-hero">
           <div class="card-head">
-            <h2>Live Process Trend (Last 60 Samples)</h2>
-            <div class="legend">
-              <span class="leg-item"><i class="dot dot-cyan"></i>Net Oil (m&sup3;/h)</span>
-              <span class="leg-item"><i class="dot dot-green"></i>Water Cut (%)</span>
-              <span class="leg-item"><i class="dot dot-blue"></i>Gross Flow (m&sup3;/h)</span>
-            </div>
+            <h2>Net Oil Flow</h2>
+            <span class="unit">m&sup3;/h</span>
           </div>
-          <canvas id="trendCanvas" width="760" height="240"></canvas>
+          <div class="kpi-value accent-cyan" id="valNetOil">0.00</div>
+          <p class="kpi-sub">VCF: <span id="valVcf">1.0000</span> &bull; Comp Oil &rho;: <span id="valCompOil">850.0</span> kg/m&sup3;</p>
         </article>
 
-        <!-- 4-20mA Outputs, Relays, and Hardware Diagnostics -->
-        <section class="io-grid">
-          <article class="card">
-            <h2>Isolated 4&ndash;20 mA Analog Loops (MCP4725 via TCA9548A)</h2>
-            <div class="ao-list">
-              <div class="ao-row">
-                <span>AO1 &bull; Net Oil Flow</span>
-                <div class="ao-bar"><div id="aoBar0" class="ao-fill"></div></div>
-                <strong id="aoVal0">4.00 mA</strong>
-              </div>
-              <div class="ao-row">
-                <span>AO2 &bull; Water Cut %</span>
-                <div class="ao-bar"><div id="aoBar1" class="ao-fill"></div></div>
-                <strong id="aoVal1">4.00 mA</strong>
-              </div>
-              <div class="ao-row">
-                <span>AO3 &bull; Gross Flow</span>
-                <div class="ao-bar"><div id="aoBar2" class="ao-fill"></div></div>
-                <strong id="aoVal2">4.00 mA</strong>
-              </div>
-              <div class="ao-row">
-                <span>AO4 &bull; Mixture Density</span>
-                <div class="ao-bar"><div id="aoBar3" class="ao-fill"></div></div>
-                <strong id="aoVal3">4.00 mA</strong>
-              </div>
-            </div>
-          </article>
-
-          <article class="card">
-            <h2>Relays &amp; Hardware Health</h2>
-            <div class="badge-grid">
-              <div id="rel0" class="hw-badge">R1: FAULT ALARM</div>
-              <div id="rel1" class="hw-badge">R2: HI-WC ALARM</div>
-              <div id="rel2" class="hw-badge">R3: OIL PULSE</div>
-              <div id="rel3" class="hw-badge">R4: SPARE</div>
-              <div id="hwFram" class="hw-badge hw-ok">FRAM: OK</div>
-              <div id="hwRtc" class="hw-badge hw-ok">RTC (DS3231): OK</div>
-              <div id="hwDac" class="hw-badge hw-ok">4&times;DAC (TCA9548A): OK</div>
-              <div id="hwPort1" class="hw-badge hw-ok">PORT 1: READY</div>
-            </div>
-          </article>
-        </section>
-
-        <!-- Live Modbus Shadow Register Table -->
-        <section class="card">
+        <article class="card card-hero">
           <div class="card-head">
-            <h2 id="regTableCaption">Port 2 Modbus RTU Shadow Register Bank (FC04 / FC03)</h2>
+            <h2>Water Cut</h2>
+            <span class="unit">%</span>
           </div>
-          <div tabindex="0" role="region" aria-labelledby="regTableCaption" class="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Register</th>
-                  <th>Parameter</th>
-                  <th>Type</th>
-                  <th>Live Value</th>
-                  <th>Unit / Notes</th>
-                </tr>
-              </thead>
-              <tbody id="regTableBody"></tbody>
-            </table>
+          <div class="kpi-value accent-green" id="valWaterCut">0.0%</div>
+          <div class="progress-track" aria-label="Water Cut percentage">
+            <div id="wcBar" class="progress-fill" style="inline-size: 0%"></div>
           </div>
-        </section>
-      </div>
-    </div>
+          <p class="kpi-sub">Comp Water &rho;: <span id="valCompWater">1000.0</span> kg/m&sup3;</p>
+        </article>
 
-    <!-- TAB 2: HARDWARE IMAGES & PIN CONNECTIONS -->
-    <div id="panel-hw" role="tabpanel" aria-labelledby="tab-hw" hidden>
-      <div class="panel-inner">
-        <section class="hw-img-grid" aria-label="Hardware Prototype Photos">
-          <article class="card">
-            <div class="card-head">
-              <h2>4-Channel NOC Zero-PCB Architecture</h2>
-              <span class="unit">Target Scope (Items 1&ndash;15)</span>
-            </div>
-            <figure class="hw-figure">
-              <img src="assets/hardware_architecture.jpg" alt="4-Channel NOC Zero-PCB Bench Prototype with Coriolis Flowmeter and USB-RS485 Bridge" />
-              <figcaption>Main NOC controller with 4&times; 4&ndash;20 mA channels (add TCA9548A I2C Mux at 0x70 between ESP32-S3 and 4&times; MCP4725 DACs).</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>3-Knob Flowmeter Simulator Bench Setup</h2>
-              <span class="unit">simulatro/ + Port 1 Master Test</span>
-            </div>
-            <figure class="hw-figure">
-              <img src="assets/bench_simulator_setup.jpg" alt="NOC Bench Setup with 3-Knob Flowmeter Simulator and USB-RS485 Telemetry Bridge" />
-              <figcaption>3-knob bench simulator (Flow, Density, Temperature) wired via twisted-pair A+/B- to RS-485 Port 1 Master, and Port 2 Slave wired to PC.</figcaption>
-            </figure>
-          </article>
-        </section>
-
-        <!-- Pin Search Filter -->
-        <section class="card">
-          <div class="card-head pin-filter-head">
-            <h2 id="nocPinsCaption">ESP32-S3 DevKitC-1 (N16R8) Pin Connections (include/pins.h)</h2>
-            <label class="field pin-search">
-              <span>Filter pins</span>
-              <input id="pinSearchInput" type="search" placeholder="e.g. SPI, I2C, RS485, GPIO 39..." />
-            </label>
+        <article class="card">
+          <div class="card-head">
+            <h2>Gross Flow</h2>
+            <span class="unit">m&sup3;/h</span>
           </div>
-          <div tabindex="0" role="region" aria-labelledby="nocPinsCaption" class="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Subsystem / Module</th>
-                  <th>Module Pin / Signal</th>
-                  <th>ESP32-S3 GPIO</th>
-                  <th>Bus / Address</th>
-                  <th>Wiring Notes</th>
-                </tr>
-              </thead>
-              <tbody id="nocPinsBody"></tbody>
-            </table>
-          </div>
-        </section>
+          <div class="kpi-value" id="valGrossFlow">0.00</div>
+          <p class="kpi-sub">Meter Link: <span id="valMeterLink">ONLINE</span></p>
+        </article>
 
-        <!-- Simulator ESP32 Pinout + I2C Bus Map -->
-        <section class="io-grid">
-          <article class="card">
-            <div class="card-head">
-              <h2 id="simPinsCaption">3-Knob Simulator ESP32 Pinout (simulatro/include/pins.h)</h2>
-              <span class="unit">esp32dev</span>
-            </div>
-            <div tabindex="0" role="region" aria-labelledby="simPinsCaption" class="table-wrapper">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Signal</th>
-                    <th>ESP32 GPIO</th>
-                    <th>Connection</th>
-                  </tr>
-                </thead>
-                <tbody id="simPinsBody"></tbody>
-              </table>
+        <article class="card">
+          <div class="card-head">
+            <h2>Water Flow</h2>
+            <span class="unit">m&sup3;/h</span>
+          </div>
+          <div class="kpi-value accent-blue" id="valWaterFlow">0.00</div>
+          <p class="kpi-sub">Input Source: <span id="valInputMode">SIM</span></p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Mixture Density</h2>
+            <span class="unit">kg/m&sup3;</span>
+          </div>
+          <div class="kpi-value accent-amber" id="valDensity">0.0</div>
+          <p class="kpi-sub">Polls OK/Err: <span id="valPollStats">0 / 0</span></p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Fluid Temp</h2>
+            <span class="unit">&deg;C</span>
+          </div>
+          <div class="kpi-value" id="valTemp">0.0</div>
+          <p class="kpi-sub">Oil Pulses: <span id="valPulses">0</span></p>
+        </article>
+      </section>
+
+      <!-- Live 3.5" ILI9488 TFT Screen Mirror + Interactive Demo Controls -->
+      <section class="mirror-grid">
+        <article class="card tft-card">
+          <div class="card-head">
+            <h2>3.5&Prime; ILI9488 TFT Live Display Mirror (480&times;320)</h2>
+            <span class="unit">Tap screen tabs or front-panel buttons</span>
+          </div>
+          <canvas id="tftCanvas" width="480" height="320"></canvas>
+          <div class="keypad-row" role="group" aria-label="Virtual Front-Panel Keypad">
+            <button type="button" class="btn-key" data-key="MENU">MENU</button>
+            <button type="button" class="btn-key" data-key="UP">UP</button>
+            <button type="button" class="btn-key" data-key="DOWN">DOWN</button>
+            <button type="button" class="btn-key" data-key="LEFT">LEFT</button>
+            <button type="button" class="btn-key" data-key="RIGHT">RIGHT</button>
+            <button type="button" class="btn-key" data-key="ENTER">ENTER</button>
+          </div>
+        </article>
+
+        <div class="side-stack">
+          <article class="card" id="demoPanel">
+            <h2>3-Knob Flowmeter Simulator (Demo Controls)</h2>
+            <div class="slider-group">
+              <label>Knob 1 &bull; Gross Flow: <strong id="lblDemoFlow">42.5 m&sup3;/h</strong>
+                <input id="simFlow" type="range" min="0" max="120" step="0.5" value="42.5" />
+              </label>
+              <label>Knob 2 &bull; Density: <strong id="lblDemoDens">885.0 kg/m&sup3;</strong>
+                <input id="simDens" type="range" min="780" max="1050" step="0.5" value="885" />
+              </label>
+              <label>Knob 3 &bull; Temperature: <strong id="lblDemoTemp">32.0 &deg;C</strong>
+                <input id="simTemp" type="range" min="5" max="95" step="0.5" value="32" />
+              </label>
             </div>
           </article>
 
           <article class="card">
-            <h2>I2C Bus &amp; Power Distribution Summary</h2>
+            <h2>FRAM Non-Volatile Totalizers</h2>
             <dl class="tot-list">
-              <div><dt>0x70 &bull; TCA9548A 8-Ch Mux</dt><dd>Main I2C (GPIO 8 / 18, 3.3V)</dd></div>
-              <div><dt>Mux Ch0..Ch3 &bull; 4&times; MCP4725</dt><dd>0x60 each &rarr; 4&ndash;20 mA Loops 1..4</dd></div>
-              <div><dt>0x50 &bull; MB85RC64TA / 256V FRAM</dt><dd>1 Hz Dual-Bank CRC32 Totals</dd></div>
-              <div><dt>0x68 &bull; DS3231 + CR2032</dt><dd>Battery-Backed RTC &amp; Timestamps</dd></div>
-              <div><dt>24V 2A SMPS Rail</dt><dd>4&times; 4&ndash;20 mA Loops, Coriolis, LM2596</dd></div>
-              <div><dt>LM2596 Buck (5.0V Rail)</dt><dd>ESP32-S3 5V Pin &amp; 4-Ch Relay Coils</dd></div>
+              <div><dt>Cumulative Net Oil</dt><dd id="totNetOil">0.00 m&sup3;</dd></div>
+              <div><dt>Cumulative Water</dt><dd id="totWater">0.00 m&sup3;</dd></div>
+              <div><dt>Cumulative Gross</dt><dd id="totGross">0.00 m&sup3;</dd></div>
+              <div><dt>Shift Net Oil</dt><dd id="totShiftOil">0.00 m&sup3;</dd></div>
+              <div><dt>Shift Water</dt><dd id="totShiftWater">0.00 m&sup3;</dd></div>
             </dl>
           </article>
-        </section>
-      </div>
+        </div>
+      </section>
+
+      <!-- Real-Time Trend Chart -->
+      <article class="card chart-card">
+        <div class="card-head">
+          <h2>Live Process Trend (Last 60 Samples)</h2>
+          <div class="legend">
+            <span class="leg-item"><i class="dot dot-cyan"></i>Net Oil (m&sup3;/h)</span>
+            <span class="leg-item"><i class="dot dot-green"></i>Water Cut (%)</span>
+            <span class="leg-item"><i class="dot dot-blue"></i>Gross Flow (m&sup3;/h)</span>
+          </div>
+        </div>
+        <canvas id="trendCanvas" width="760" height="240"></canvas>
+      </article>
+
+      <!-- 4-20mA Outputs, Relays, and Hardware Diagnostics -->
+      <section class="io-grid">
+        <article class="card">
+          <h2>Isolated 4&ndash;20 mA Analog Loops</h2>
+          <div class="ao-list">
+            <div class="ao-row">
+              <span>AO1 &bull; Net Oil Flow</span>
+              <div class="ao-bar"><div id="aoBar0" class="ao-fill"></div></div>
+              <strong id="aoVal0">4.00 mA</strong>
+            </div>
+            <div class="ao-row">
+              <span>AO2 &bull; Water Cut %</span>
+              <div class="ao-bar"><div id="aoBar1" class="ao-fill"></div></div>
+              <strong id="aoVal1">4.00 mA</strong>
+            </div>
+            <div class="ao-row">
+              <span>AO3 &bull; Gross Flow</span>
+              <div class="ao-bar"><div id="aoBar2" class="ao-fill"></div></div>
+              <strong id="aoVal2">4.00 mA</strong>
+            </div>
+            <div class="ao-row">
+              <span>AO4 &bull; Mixture Density</span>
+              <div class="ao-bar"><div id="aoBar3" class="ao-fill"></div></div>
+              <strong id="aoVal3">4.00 mA</strong>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Relays &amp; Subsystem Status</h2>
+          <div class="badge-grid">
+            <div id="rel0" class="hw-badge">R1: FAULT ALARM</div>
+            <div id="rel1" class="hw-badge">R2: HI-WC ALARM</div>
+            <div id="rel2" class="hw-badge">R3: OIL PULSE</div>
+            <div id="rel3" class="hw-badge">R4: SPARE</div>
+            <div id="hwFram" class="hw-badge hw-ok">FRAM: OK</div>
+            <div id="hwRtc" class="hw-badge hw-ok">RTC (DS3231): OK</div>
+            <div id="hwDac" class="hw-badge hw-ok">4&times;DAC: OK</div>
+            <div id="hwPort1" class="hw-badge hw-ok">PORT 1: READY</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Live Modbus Shadow Register Table -->
+      <section class="card">
+        <div class="card-head">
+          <h2 id="regTableCaption">Port 2 Modbus RTU Shadow Register Bank (FC04 / FC03)</h2>
+        </div>
+        <div tabindex="0" role="region" aria-labelledby="regTableCaption" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Register</th>
+                <th>Parameter</th>
+                <th>Type</th>
+                <th>Live Value</th>
+                <th>Unit / Notes</th>
+              </tr>
+            </thead>
+            <tbody id="regTableBody"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </main>
 
