@@ -8,6 +8,16 @@ Industrial **Net Oil Computer (NOC)** controller firmware targeting the **ESP32-
 
 > **Note:** In the physical Zero-PCB assembly, include the **TCA9548A 8-Ch I2C Multiplexer (`0x70`)** between the ESP32-S3 (`GPIO 8 / 18`) and the four **MCP4725 (`0x60`)** DAC modules so all four 4–20 mA channels can be addressed independently.
 
+### 3-Knob Bench Simulator Setup (Initial 2-Ch Bench Reference)
+
+![NOC Bench Setup with 3-Knob Flowmeter Simulator](docs/bench_simulator_setup.jpg)
+
+## Repository Subprojects
+
+- **Main NOC Controller Firmware** (root): ESP32-S3 DevKitC-1 (N16R8) PlatformIO firmware ([src/main.cpp](src/main.cpp), [include/pins.h](include/pins.h)).
+- **`simulatro/`**: Standalone ESP32 (`esp32dev`) 3-knob Coriolis Flowmeter Modbus RTU Slave simulator ([simulatro/README.md](simulatro/README.md)).
+- **`web_page/`**: Browser-based Web Serial SCADA Dashboard & CSV logger connecting via Waveshare USB-to-RS485 ([web_page/README.md](web_page/README.md)).
+
 ## Hardware Architecture Implemented
 
 1. **Main Controller**: ESP32-S3 DevKitC-1 (N16R8) dual-core FreeRTOS firmware:
